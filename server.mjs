@@ -366,7 +366,7 @@ function recebeHook(h) {
     s.ultimo = Math.max(s.ultimo, Date.now() - 500);
   } else if (ev === "Notification") {
     const msg = String(h.message || "");
-    if (/permiss|permission|approve|aprova/i.test(msg) || h.notification_type === "permission_prompt") {
+    if (/permiss|permission|approve|aprova/i.test(msg) || ["permission_prompt", "elicitation_dialog"].includes(h.notification_type)) {
       s.hookEsperando = { msg, ts: Date.now() };
       s.ultimo = Math.max(s.ultimo, Date.now() - 500);
     }
