@@ -171,9 +171,9 @@ function processaLinha(o, alvo, ehGerente) {
         alvo.acao = "💭 " + corta(b.text, 30); alvo.acaoTs = ts;
       }
     }
-    if (ehGerente) {
+    if (ehGerente && o.message.id !== alvo.idFimTurno) {
       alvo.turno = true;
-      if (o.message.stop_reason === "end_turn") fimDeTurno(alvo, ts);
+      if (o.message.stop_reason === "end_turn") { alvo.idFimTurno = o.message.id; fimDeTurno(alvo, ts); }
     }
   }
 }
@@ -376,8 +376,12 @@ function estado() {
   return { agora, janelaHoras: JANELA_H, salas: lista, avisos: avisos.splice(0) };
 }
 
+const ultimoAviso = new Map();
 function aviso(tipo, id, texto) {
-  avisos.push({ tipo, id, texto, ts: Date.now() });
+  const k = tipo + ":" + id, agora = Date.now();
+  if (agora - (ultimoAviso.get(k) || 0) < 60_000) return; // mesmo aviso repetido em menos de 1 min
+  ultimoAviso.set(k, agora);
+  avisos.push({ tipo, id, texto, ts: agora });
 }
 
 // ---------- hooks (aviso instantâneo de permissão) ----------

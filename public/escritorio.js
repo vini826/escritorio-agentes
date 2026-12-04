@@ -672,7 +672,11 @@ function toca(tipo) {
     }
   } catch { /* sem áudio */ }
 }
+const avisosVistos = new Map();
 function mostraAviso(av) {
+  const k = av.tipo + ":" + av.id;
+  if (Date.now() - (avisosVistos.get(k) || 0) < 60000) return; // não repete o mesmo aviso
+  avisosVistos.set(k, Date.now());
   const caixa = document.getElementById("avisos");
   const div = document.createElement("div");
   div.className = "aviso " + av.tipo;
