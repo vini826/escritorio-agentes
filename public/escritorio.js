@@ -270,8 +270,14 @@ function medidas() {
   const palco = document.getElementById("palco");
   const n = Math.max(1, salas.size);
   const largura = palco.clientWidth - 16;
-  colunas = Math.max(1, Math.min(n, Math.floor(largura / (SALA_W * 1.8 + VAO))));
-  escala = Math.min(3, largura / (colunas * (SALA_W + VAO) + VAO));
+  const altura = palco.clientHeight - 16;
+  // escolhe quantas colunas deixam todas as salas visíveis sem rolar, com o maior zoom possível
+  colunas = 1; escala = 0;
+  for (let c = 1; c <= n; c++) {
+    const l = Math.ceil(n / c);
+    const e = Math.min(3, largura / (c * (SALA_W + VAO) + VAO), altura / (l * (SALA_H + VAO + 14) + VAO));
+    if (e > escala + 0.01) { escala = e; colunas = c; }
+  }
   if (escala >= 2) escala = Math.floor(escala * 2) / 2;
   const linhas = Math.ceil(n / colunas);
   const lw = colunas * (SALA_W + VAO) + VAO, lh = linhas * (SALA_H + VAO + 14) + VAO;
