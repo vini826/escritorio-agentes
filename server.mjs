@@ -283,6 +283,23 @@ function sala(cwd) {
   return { chave: norm.toLowerCase(), nome, caminho: norm };
 }
 
+const ARQ_MANUAL = path.join(AQUI, "estado-manual.json");
+let manual = {}; // sessionId -> { modo: "casa" | "presente", ate: atividade no momento }
+try { manual = JSON.parse(fs.readFileSync(ARQ_MANUAL, "utf8")); } catch { /* primeira vez */ }
+const salvaManual = () => fs.writeFile(ARQ_MANUAL, JSON.stringify(manual, null, 1), () => {});
+function atividadeDe(id) {
+  let t = sessoes.get(id)?.ultimo || 0;
+  for (const a of agentes.values()) if (a.sessao === id && a.ultimo > t) t = a.ultimo;
+  return t;
+}
+function defineManual(id, modo) {
+  if (!sessoes.has(id)) return false;
+  if (modo === "casa" || modo === "presente") manual[id] = { modo, ate: atividadeDe(id) };
+  else delete manual[id];
+  salvaManual();
+  return true;
+}
+
 const estadoAnterior = new Map();
 function estado() {
   const agora = Date.now();
@@ -315,12 +332,20 @@ function estado() {
     else if (s.turno && agora - s.ultimo < 30 * MIN) status = "travado";
     else if (ativos.length) status = "supervisionando";
     else status = agora - s.ultimo > CASA_MS ? "casa" : "ocioso";
+    const m = manual[s.id];
+    let liberado = false;
+    if (m?.modo === "casa") {
+      const atv = Math.max(s.ultimo, ...equipe.map((a) => a.ultimo));
+      if (atv <= m.ate + 1500) { status = "casa"; liberado = true; }
+      else { delete manual[s.id]; salvaManual(); if (!primeiraLeitura) aviso("voltou", s.id, `${nomeGerente(s)} voltou ao escritório`); }
+    } else if (m?.modo === "presente" && status === "casa") status = "ocioso";
     if (!s.cwd && !equipe.length && !s.tok.ids.size) continue; // arquivo vazio
     const r = sala(s.cwd);
-    if (!salas.has(r.chave)) salas.set(r.chave, { ...r, gerentes: [] });
+    if (!salas.has(r.chave)) salas.set(r.chave, { ...r, inicio: s.inicio, gerentes: [] });
+    const sl = salas.get(r.chave); sl.inicio = Math.min(sl.inicio || s.inicio, s.inicio || sl.inicio);
     const custoEquipe = equipe.reduce((t, a) => t + a.custo, 0);
     salas.get(r.chave).gerentes.push({
-      id: s.id, nome: nomeGerente(s), modelo: s.modelo, status,
+      id: s.id, nome: nomeGerente(s), modelo: s.modelo, status, liberado,
       acao: status === "esperando" && s.hookEsperando ? "✋ " + corta(s.hookEsperando.msg, 30) : s.acao,
       desde: status === "ocioso" || status === "casa" ? s.fimTurno || s.ultimo : s.ultimo,
       inicio: s.inicio, ultimo: s.ultimo,
@@ -347,7 +372,7 @@ function estado() {
     }
   const lista = [...salas.values()]
     .map((sl) => ({ ...sl, ultimo: Math.max(...sl.gerentes.map((g) => g.ultimo)) }))
-    .sort((a, b) => b.ultimo - a.ultimo);
+    .sort((a, b) => a.inicio - b.inicio);
   return { agora, janelaHoras: JANELA_H, salas: lista, avisos: avisos.splice(0) };
 }
 
@@ -405,6 +430,17 @@ const servidor = http.createServer(async (req, res) => {
     req.on("end", () => {
       try { recebeHook(JSON.parse(corpo)); } catch { /* ignora */ }
       res.writeHead(204).end();
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/liberar") {
+    let corpo = "";
+    req.on("data", (c) => { corpo += c; if (corpo.length > 1e4) req.destroy(); });
+    req.on("end", () => {
+      let ok = false;
+      try { const b = JSON.parse(corpo); ok = defineManual(String(b.id), b.modo); } catch { /* ignora */ }
+      res.writeHead(ok ? 204 : 400).end();
+      agendaEnvio(true);
     });
     return;
   }

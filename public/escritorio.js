@@ -155,9 +155,13 @@ function aplicaEstado(e) {
 
   for (const s of visiveis) {
     const sl = sala(s.chave);
-    const gerentes = s.gerentes.filter((g) => g.status !== "casa").slice(0, 3);
-    sl.mesas = gerentes.map((g) => g.id);
-    gerentes.forEach((g, gi) => {
+    const gerentes = s.gerentes.filter((g) => g.status !== "casa");
+    const ids = gerentes.map((g) => g.id);
+    sl.mesas = [0, 1, 2].map((i) => (ids.includes(sl.mesas[i]) ? sl.mesas[i] : null));
+    for (const id of ids) if (!sl.mesas.includes(id)) { const livre = sl.mesas.indexOf(null); if (livre > -1) sl.mesas[livre] = id; }
+    gerentes.forEach((g) => {
+      const gi = Math.max(0, sl.mesas.indexOf(g.id));
+      const semMesa = !sl.mesas.includes(g.id);
       vistas.add(g.id);
       let ent = ents.get(g.id);
       const mesa = MESAS_GERENTE[gi];
@@ -167,7 +171,7 @@ function aplicaEstado(e) {
         ents.set(g.id, ent);
       }
       ent.dados = g; ent.sala = s.chave; ent.mesa = mesa; ent.paleta = paletaGerente(g.id, g.status);
-      const vaiPraCopa = g.status === "ocioso";
+      const vaiPraCopa = g.status === "ocioso" || semMesa;
       if (vaiPraCopa && ent.lugar !== "copa") {
         const idx = livreCopa(sl, g.id);
         const alvo = idx < ASSENTOS_COPA.length ? ASSENTOS_COPA[idx] : { x: 250 + (idx - 5) * 14, y: 178, tipo: "pe" };
@@ -218,12 +222,28 @@ function aplicaEstado(e) {
       ent.saindo = true; ent.lugar = "saindo";
       const sl = salas.get(ent.sala); sl.copa = sl.copa.filter((x) => x !== id);
       ir(ent, [{ x: ent.x, y: 66 }, { x: 8, y: 66 }, { x: 8, y: CORREDOR_Y }, PORTA], false);
+    } else if (ent.tipo === "operario" && salas.has(ent.sala) && !primeiro) {
+      ent.saindo = true; ent.lugar = "saindo";
+      const sl = salas.get(ent.sala); soltaVaga(sl, ent);
+      const cx = ent.vaga ? ent.vaga.corredor : ent.x;
+      ir(ent, [{ x: ent.x, y: ent.y - 10 }, { x: cx, y: ent.y - 10 }, { x: cx, y: CORREDOR_Y }, PORTA], false);
     } else ents.delete(id);
   }
   primeiro = false;
   medidas();
   painel();
   for (const av of e.avisos || []) mostraAviso(av);
+}
+
+function fechaSalaVazia(chave) {
+  const sl = salas.get(chave); if (!sl) return;
+  const presente = (sl.info?.gerentes || []).some((g) => g.status !== "casa");
+  const alguem = [...ents.values()].some((e) => e.sala === chave && e.tipo === "gerente");
+  if (presente || alguem) return;
+  for (const [id, e] of ents) if (e.sala === chave) ents.delete(id);
+  salas.delete(chave);
+  [...salas.values()].sort((a, b) => a.idx - b.idx).forEach((x, i) => (x.idx = i));
+  medidas();
 }
 
 function livreCopa(sl, id) {
@@ -420,6 +440,7 @@ function anda(dt) {
     if (!ent.caminho.length && ent.saindo) {
       ents.delete(id);
       if (ent.tipo === "operario") { const sl = salas.get(ent.sala); if (sl) soltaVaga(sl, ent); }
+      else fechaSalaVazia(ent.sala);
     }
   }
 }
@@ -531,7 +552,7 @@ function painel() {
       html += `<div class="pessoa${foco === g.id ? " foco" : ""}" data-id="${g.id}">
         <span class="bola st-${g.status}"></span>
         <span class="nome" title="${esc(g.nome)}">${esc(g.nome)}</span>
-        <span class="val">${dinheiro(g.custo + g.custoEquipe)}</span>
+        <span class="val">${dinheiro(g.custo + g.custoEquipe)} <button class="acao" data-acao="casa" data-id="${g.id}" title="Liberar pra casa. Volta sozinho se você mexer nessa sessão de novo.">🏠</button></span>
         <span class="meta">${ROTULO[g.status]}${quando ? " " + quando : ""} · ${NOME_MODELO(g.modelo)}${g.acao && g.status !== "ocioso" ? " · " + esc(g.acao) : ""}</span>
       </div>`;
       const ativos = g.equipe.filter((a) => a.status === "trabalhando" || a.status === "travado");
@@ -556,7 +577,7 @@ function painel() {
   if (casa.length) {
     html += `<details class="concl" style="margin:0 12px 10px"><summary>🏠 ${casa.length} em casa (ocioso há mais de 3 h)</summary>${casa
       .sort((a, b) => b.ultimo - a.ultimo)
-      .map((g) => `<div title="${esc(g.nome)}">${esc(g.nome)} · desde ${new Date(g.desde).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${dinheiro(g.custo + g.custoEquipe)}</div>`)
+      .map((g) => `<div title="${esc(g.nome)}"><button class="acao" data-acao="presente" data-id="${g.id}" title="Chamar de volta ao escritório">↩</button> ${esc(g.nome)} · ${g.liberado ? "liberado" : "desde"} ${new Date(g.desde).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${dinheiro(g.custo + g.custoEquipe)}</div>`)
       .join("")}</details>`;
   }
   const aberto = new Set([...el.querySelectorAll("details[open] summary")].map((s) => s.textContent.replace(/[\d.,$ US]+/g, "")));
@@ -575,6 +596,13 @@ function painel() {
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
 document.getElementById("ponto").addEventListener("click", (ev) => {
+  const bt = ev.target.closest("button.acao");
+  if (bt) {
+    ev.stopPropagation(); ev.preventDefault();
+    bt.disabled = true;
+    fetch("/liberar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: bt.dataset.id, modo: bt.dataset.acao }) });
+    return;
+  }
   const p = ev.target.closest(".pessoa"); if (!p) return;
   foco = foco === p.dataset.id ? null : p.dataset.id;
   painel();
@@ -648,7 +676,7 @@ function mostraAviso(av) {
   const caixa = document.getElementById("avisos");
   const div = document.createElement("div");
   div.className = "aviso " + av.tipo;
-  div.textContent = { concluido: "✓ ", pronto: "🔵 ", esperando: "❗ ", travado: "❓ " }[av.tipo] + av.texto;
+  div.textContent = ({ concluido: "✓ ", pronto: "🔵 ", esperando: "❗ ", travado: "❓ ", voltou: "🚪 " }[av.tipo] || "") + av.texto;
   caixa.prepend(div);
   setTimeout(() => div.remove(), av.tipo === "esperando" ? 15000 : 7000);
   while (caixa.children.length > 5) caixa.lastChild.remove();
