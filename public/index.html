@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escritório dos agentes</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%23f2b632'/><rect x='3' y='5' width='10' height='8' fill='%23263040'/><rect x='5' y='7' width='2' height='2' fill='%2367e08a'/><rect x='9' y='7' width='2' height='2' fill='%2367e08a'/></svg>">
+<style>
+  :root {
+    --fundo: #1b1d24; --painel: #23262f; --linha: #343846; --texto: #e8e4da; --fraco: #9a9db0;
+    --trabalhando: #3fb56b; --supervisionando: #4f8fe6; --esperando: #e5484d; --travado: #f0a030;
+    --ocioso: #a3a7b5; --casa: #6b6f7d; --concluido: #6c7a89; --sumiu: #555a66;
+    --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--fundo); color: var(--texto); font: 13px/1.35 system-ui, "Segoe UI", sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 2px solid #000; background: #2a2d38; flex-wrap: wrap; }
+  header h1 { font: 700 14px var(--mono); margin: 0 6px 0 0; letter-spacing: .5px; }
+  .chip { font: 12px var(--mono); padding: 3px 8px; border-radius: 3px; background: #1b1d24; border: 1px solid var(--linha); white-space: nowrap; }
+  .chip b { font-weight: 700; }
+  .chip.alerta { border-color: var(--esperando); color: #ffb3b5; animation: pisca 1s steps(2) infinite; }
+  .chip.custo { margin-left: auto; }
+  header button { font: 12px var(--mono); background: #1b1d24; color: var(--texto); border: 1px solid var(--linha); border-radius: 3px; padding: 3px 8px; cursor: pointer; }
+  header button:hover { border-color: var(--fraco); }
+  main { display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+  #palco { overflow: auto; position: relative; padding: 8px; }
+  canvas { display: block; image-rendering: pixelated; cursor: default; }
+  #vazio { padding: 60px 20px; text-align: center; color: var(--fraco); font-family: var(--mono); }
+  aside { border-left: 2px solid #000; background: var(--painel); overflow: auto; min-height: 0; }
+  aside h2 { font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: 1px; color: var(--fraco); margin: 14px 12px 6px; }
+  .sala { margin: 0 8px 10px; border: 1px solid var(--linha); border-radius: 4px; background: #1f222a; }
+  .sala > .cab { padding: 6px 8px; border-bottom: 1px solid var(--linha); display: flex; gap: 6px; align-items: baseline; }
+  .sala > .cab b { font-family: var(--mono); }
+  .sala > .cab small { color: var(--fraco); margin-left: auto; font-family: var(--mono); }
+  .pessoa { display: grid; grid-template-columns: 10px 1fr auto; gap: 2px 8px; padding: 6px 8px; align-items: start; cursor: pointer; border-left: 3px solid transparent; }
+  .pessoa:hover, .pessoa.foco { background: #2b2f3b; border-left-color: #f2b632; }
+  .pessoa .bola { width: 10px; height: 10px; margin-top: 4px; border: 1px solid #000; }
+  .pessoa .nome { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pessoa .meta { grid-column: 2 / 4; color: var(--fraco); font: 11.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pessoa .val { font: 11.5px var(--mono); color: var(--fraco); text-align: right; }
+  .operario { padding-left: 26px; }
+  .operario .nome { font-weight: 500; }
+  .tag { display: inline-block; font: 700 10.5px var(--mono); padding: 0 4px; border-radius: 2px; color: #111; margin-right: 4px; vertical-align: 1px; }
+  details.concl { margin: 0 8px 6px 34px; color: var(--fraco); font: 11.5px var(--mono); }
+  details.concl summary { cursor: pointer; padding: 2px 0; }
+  details.concl div { padding: 2px 0 2px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-trabalhando { background: var(--trabalhando); } .st-supervisionando { background: var(--supervisionando); }
+  .st-esperando { background: var(--esperando); animation: pisca 1s steps(2) infinite; } .st-travado { background: var(--travado); }
+  .st-ocioso { background: var(--ocioso); } .st-casa { background: var(--casa); } .st-concluido { background: var(--concluido); } .st-sumiu { background: var(--sumiu); }
+  @keyframes pisca { 50% { opacity: .35; } }
+  #avisos { position: fixed; right: 356px; top: 52px; display: flex; flex-direction: column; gap: 6px; z-index: 5; pointer-events: none; }
+  .aviso { font: 12.5px var(--mono); background: #101218; border: 2px solid #000; box-shadow: 3px 3px 0 #000; padding: 8px 10px; max-width: 360px; animation: entra .2s steps(3); }
+  .aviso.pronto { border-left: 6px solid var(--supervisionando); } .aviso.concluido { border-left: 6px solid var(--trabalhando); }
+  .aviso.esperando { border-left: 6px solid var(--esperando); } .aviso.travado { border-left: 6px solid var(--travado); }
+  @keyframes entra { from { transform: translateX(30px); opacity: 0; } }
+  #dica { position: fixed; pointer-events: none; background: #101218; border: 2px solid #000; box-shadow: 3px 3px 0 #000; padding: 6px 8px; font: 12px var(--mono); max-width: 340px; display: none; z-index: 6; white-space: pre-line; }
+  .legenda { margin: 4px 12px 14px; color: var(--fraco); font: 11.5px var(--mono); display: grid; gap: 3px; }
+  .legenda span.q { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1px solid #000; vertical-align: -1px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } aside { border-left: 0; border-top: 2px solid #000; } #avisos { right: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>▣ ESCRITÓRIO DOS AGENTES</h1>
+  <span class="chip"><b id="n-trab">0</b> trabalhando</span>
+  <span class="chip" id="chip-esp"><b id="n-esp">0</b> esperando você</span>
+  <span class="chip"><b id="n-trav">0</b> travados</span>
+  <span class="chip"><b id="n-oc">0</b> ociosos</span>
+  <span class="chip"><b id="n-op">0</b> operários na obra</span>
+  <span class="chip custo" title="Preço de API equivalente. No plano Max não é cobrado assim.">≈ <b id="custo">US$ 0</b> nas últimas <span id="janela">12</span> h</span>
+  <button id="som" title="Som dos avisos">🔊 som</button>
+  <button id="notif" title="Avisos do Windows quando a janela estiver escondida">🔔 avisos</button>
+</header>
+<main>
+  <div id="palco"><canvas id="tela"></canvas><div id="vazio" hidden>Ninguém no escritório agora.<br>Abra uma sessão do Claude Code e ela aparece aqui.</div></div>
+  <aside>
+    <h2>Quadro de ponto</h2>
+    <div id="ponto"></div>
+    <h2>Legenda</h2>
+    <div class="legenda">
+      <div><span class="q st-trabalhando"></span>trabalhando</div>
+      <div><span class="q st-supervisionando"></span>gerente esperando a equipe</div>
+      <div><span class="q st-esperando"></span>esperando você (permissão ou pergunta)</div>
+      <div><span class="q st-travado"></span>sem sinal há mais de 5 min</div>
+      <div><span class="q st-ocioso"></span>ocioso (na copa)</div>
+      <div><span class="q st-casa"></span>foi pra casa (ocioso há mais de 3 h)</div>
+      <div>Gerente = sessão principal · Operário = subagente</div>
+      <div>Cada pasta é uma sala · custo = preço de API</div>
+    </div>
+  </aside>
+</main>
+<div id="avisos"></div>
+<div id="dica"></div>
+<script src="escritorio.js"></script>
+</body>
+</html>

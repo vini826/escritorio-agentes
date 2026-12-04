@@ -1,0 +1,667 @@
+// Escritório dos agentes: desenho em pixel art (tudo feito à mão aqui, sem imagens).
+"use strict";
+
+// ---------- medidas (pixels lógicos) ----------
+const SALA_W = 336, SALA_H = 212, VAO = 10;
+const PORTA = { x: 7, y: 194 };
+const CORREDOR_Y = 194;
+const MESAS_GERENTE = [20, 96, 172].map((x) => ({ x, y: 40, w: 48, h: 14 }));
+const LINHAS = [88, 120, 152];
+const ESTACOES = {
+  obra: { nome: "OBRA", cols: [14, 62], corredor: [8, 54], rotuloX: 54 },
+  qualidade: { nome: "QUALIDADE", cols: [118], corredor: [108], rotuloX: 134 },
+  pesquisa: { nome: "PESQUISA", cols: [180], corredor: [170], rotuloX: 196 },
+};
+const COPA_X = 232;
+const ASSENTOS_COPA = [
+  { x: 254, y: 84, tipo: "sofa" }, { x: 272, y: 84, tipo: "sofa" }, { x: 290, y: 84, tipo: "sofa" },
+  { x: 284, y: 136, tipo: "cadeira" }, { x: 318, y: 136, tipo: "cadeira" },
+];
+const FUNCAO = {
+  builder: "obra", designer: "obra", executor: "obra", "general-purpose": "obra", claude: "obra", fork: "obra",
+  revisor: "qualidade", verificador: "qualidade",
+  Explore: "pesquisa", "pesquisador-web": "pesquisa", "web-fetch": "pesquisa", Plan: "pesquisa", "claude-code-guide": "pesquisa",
+};
+const COR_TIPO = {
+  builder: "#f2b632", designer: "#e9609b", executor: "#b8bec8", "general-purpose": "#f4f1e8", claude: "#d97757", fork: "#d97757",
+  revisor: "#4f8fe6", verificador: "#3fb56b", Explore: "#a06be6", "pesquisador-web": "#f08a3c", "web-fetch": "#e86f3a",
+  Plan: "#36c2c2", "claude-code-guide": "#8fd14f",
+};
+const COR_STATUS = {
+  trabalhando: "#3fb56b", supervisionando: "#4f8fe6", esperando: "#e5484d", travado: "#f0a030",
+  ocioso: "#a3a7b5", casa: "#6b6f7d", concluido: "#6c7a89", sumiu: "#555a66",
+};
+const PISOS = [
+  ["#b07a4a", "#a56f40", "#8c5c34"], ["#6f7f95", "#667589", "#55627a"], ["#5f8a6a", "#577f61", "#466a50"],
+  ["#9a6f9e", "#8f6593", "#75527a"], ["#a68f5a", "#9b8452", "#806c42"],
+];
+const JAQUETAS = ["#2f3e63", "#4a2f5c", "#2e5a4c", "#5c3a2e", "#3a3a44", "#22465e"];
+const CABELOS = ["#2a1c14", "#6b3f1f", "#d9b25f", "#1e1e1e", "#8c2f1f", "#b8b8c0"];
+const PELES = ["#f2c9a0", "#d9a577", "#a8714a", "#7a4d30", "#f5d5b5"];
+
+// ---------- sprites ----------
+const GERENTE = [
+  "............",
+  "...hhhhhh...",
+  "..hhhhhhhh..",
+  "..hSSSSSSh..",
+  "...SSSSSS...",
+  "...SeSSeS...",
+  "...SSSSSS...",
+  "....SSSS....",
+  "..JJWWWWJJ..",
+  ".JJJWTTWJJJ.",
+  ".SJJJTTJJJS.",
+  ".SJJJTTJJJS.",
+  "..JJJJJJJJ..",
+  "...KKKKKK...",
+];
+const OPERARIO = [
+  "....HHHH....",
+  "...HHHHHH...",
+  "..HHHHHHHH..",
+  ".HHHHHHHHHH.",
+  "...SSSSSS...",
+  "...SeSSeS...",
+  "...SSSSSS...",
+  "....SSSS....",
+  "..VCCCCCCV..",
+  ".SVCCCCCCVS.",
+  ".SVYYYYYYVS.",
+  ".SVCCCCCCVS.",
+  "..VCCCCCCV..",
+  "...PPPPPP...",
+];
+const PERNAS = {
+  parado: ["...PP..PP...", "...PP..PP...", "...BB..BB..."],
+  passoA: ["..PP....PP..", ".PP......PP.", ".BB......BB."],
+  passoB: ["....PPPP....", "....PPPP....", "....BBBB...."],
+};
+const cacheSprite = new Map();
+function sprite(linhas, paleta) {
+  const chave = linhas.join("") + JSON.stringify(paleta);
+  let c = cacheSprite.get(chave);
+  if (c) return c;
+  c = document.createElement("canvas");
+  c.width = 12; c.height = linhas.length;
+  const g = c.getContext("2d");
+  linhas.forEach((l, y) => [...l].forEach((ch, x) => {
+    if (ch !== "." && paleta[ch]) { g.fillStyle = paleta[ch]; g.fillRect(x, y, 1, 1); }
+  }));
+  cacheSprite.set(chave, c);
+  return c;
+}
+function hash(s) { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); }
+function escurece(hex, f = 0.7) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = ((n >> 16) & 255) * f, g = ((n >> 8) & 255) * f, b = (n & 255) * f;
+  return `rgb(${r | 0},${g | 0},${b | 0})`;
+}
+function paletaGerente(id, status) {
+  const h = hash(id);
+  return {
+    h: CABELOS[h % CABELOS.length], S: PELES[(h >> 3) % PELES.length], e: "#1a1a1a",
+    J: JAQUETAS[(h >> 5) % JAQUETAS.length], W: "#f1efe8", T: status === "esperando" ? "#e5484d" : "#c8302f",
+    K: "#23252d", P: "#23252d", B: "#121212",
+  };
+}
+function paletaOperario(id, tipo) {
+  const h = hash(id);
+  const cor = COR_TIPO[tipo] || `hsl(${hash(tipo) % 360} 65% 60%)`;
+  return {
+    H: cor, S: PELES[h % PELES.length], e: "#1a1a1a", V: cor, C: "#3b4a5a", Y: "#f6f0a8",
+    P: "#2d3a6b", B: "#4a2f1d",
+  };
+}
+function corpo(ent, pernas) {
+  const base = ent.tipo === "gerente" ? GERENTE : OPERARIO;
+  const p = pernas.map((l) => (ent.tipo === "gerente" ? l.replace(/P/g, "K") : l));
+  return sprite([...base, ...p], ent.paleta);
+}
+
+// ---------- estado ----------
+const tela = document.getElementById("tela");
+const ctx = tela.getContext("2d");
+let dados = { salas: [] };
+let escala = 2, colunas = 1;
+const salas = new Map(); // chave -> { info, ox, oy, idx, vagas: {obra:[], ...}, copa: [] }
+const ents = new Map(); // id -> entidade
+let primeiro = true;
+let foco = null;
+let mouse = null;
+
+function sala(chave) {
+  let s = salas.get(chave);
+  if (!s) {
+    s = { chave, idx: salas.size, vagas: { obra: [], qualidade: [], pesquisa: [] }, copa: [], mesas: [] };
+    salas.set(chave, s);
+  }
+  return s;
+}
+function vagasEstacao(est) {
+  const e = ESTACOES[est], lista = [];
+  e.cols.forEach((x, ci) => LINHAS.forEach((y, li) => lista.push({ x, y, ci, li, corredor: e.corredor[ci] })));
+  return lista;
+}
+
+function aplicaEstado(e) {
+  dados = e;
+  const vistas = new Set();
+  const visiveis = e.salas.filter((s) => s.gerentes.some((g) => g.status !== "casa" || ents.has(g.id)));
+  // salas que não têm ninguém somem do desenho
+  for (const k of [...salas.keys()]) if (!visiveis.some((s) => s.chave === k)) salas.delete(k);
+  let i = 0;
+  for (const s of visiveis) { sala(s.chave).info = s; sala(s.chave).idx = i++; }
+
+  for (const s of visiveis) {
+    const sl = sala(s.chave);
+    const gerentes = s.gerentes.filter((g) => g.status !== "casa").slice(0, 3);
+    sl.mesas = gerentes.map((g) => g.id);
+    gerentes.forEach((g, gi) => {
+      vistas.add(g.id);
+      let ent = ents.get(g.id);
+      const mesa = MESAS_GERENTE[gi];
+      const naMesa = { x: mesa.x + 16, y: mesa.y + 6 };
+      if (!ent) {
+        ent = { id: g.id, tipo: "gerente", sala: s.chave, x: naMesa.x, y: naMesa.y, caminho: [], paleta: paletaGerente(g.id, g.status) };
+        ents.set(g.id, ent);
+      }
+      ent.dados = g; ent.sala = s.chave; ent.mesa = mesa; ent.paleta = paletaGerente(g.id, g.status);
+      const vaiPraCopa = g.status === "ocioso";
+      if (vaiPraCopa && ent.lugar !== "copa") {
+        const idx = livreCopa(sl, g.id);
+        const alvo = idx < ASSENTOS_COPA.length ? ASSENTOS_COPA[idx] : { x: 250 + (idx - 5) * 14, y: 178, tipo: "pe" };
+        ent.lugar = "copa"; ent.assento = alvo;
+        ir(ent, [{ x: ent.x, y: 66 }, { x: COPA_X - 4, y: 66 }, { x: COPA_X - 4, y: alvo.y - 8 }, { x: alvo.x, y: alvo.y - 8 }, { x: alvo.x, y: alvo.y }], primeiro);
+      } else if (!vaiPraCopa && ent.lugar !== "mesa") {
+        sl.copa = sl.copa.filter((x) => x !== g.id);
+        ent.lugar = "mesa"; ent.assento = naMesa;
+        ir(ent, [{ x: COPA_X - 4, y: ent.y }, { x: COPA_X - 4, y: 66 }, { x: naMesa.x, y: 66 }, naMesa], primeiro || ent.caminho.length === 0 && ent.x === naMesa.x && ent.y === naMesa.y);
+      } else if (!vaiPraCopa && ent.assento !== naMesa && ent.lugar === "mesa") {
+        ent.assento = naMesa; ir(ent, [{ x: ent.x, y: 66 }, { x: naMesa.x, y: 66 }, naMesa], false);
+      }
+
+      for (const a of g.equipe) {
+        let op = ents.get(a.id);
+        const ativo = a.status === "trabalhando" || a.status === "travado";
+        if (!op && !ativo) continue;
+        vistas.add(a.id);
+        const est = FUNCAO[a.tipo] || "obra";
+        if (!op) {
+          const vaga = pegaVaga(sl, est, a.id);
+          op = { id: a.id, tipo: "operario", sala: s.chave, estacao: est, vaga, paleta: paletaOperario(a.id, a.tipo), caminho: [] };
+          const alvo = vaga ? { x: vaga.x + 12, y: vaga.y + 4 } : { x: ESTACOES[est].rotuloX + (hash(a.id) % 5) * 10 - 20, y: 182 };
+          op.assento = alvo; op.lugar = vaga ? "mesa" : "pe";
+          if (primeiro) { op.x = alvo.x; op.y = alvo.y; }
+          else {
+            op.x = PORTA.x; op.y = PORTA.y;
+            const cx = vaga ? vaga.corredor : alvo.x;
+            ir(op, [{ x: cx, y: CORREDOR_Y }, { x: cx, y: alvo.y - 10 }, { x: alvo.x, y: alvo.y - 10 }, alvo], false);
+          }
+          ents.set(a.id, op);
+        }
+        op.dados = a; op.chefe = g.id;
+        if (!ativo && !op.saindo) {
+          op.saindo = true;
+          soltaVaga(sl, op);
+          const cx = op.vaga ? op.vaga.corredor : op.x;
+          ir(op, [{ x: op.x, y: op.y - 10 }, { x: cx, y: op.y - 10 }, { x: cx, y: CORREDOR_Y }, PORTA], false);
+          op.lugar = "saindo";
+        }
+      }
+    });
+  }
+  // quem sumiu do estado: gerente vai embora pela porta, operário some
+  for (const [id, ent] of ents) {
+    if (vistas.has(id) || ent.saindo) continue;
+    if (ent.tipo === "gerente" && salas.has(ent.sala) && !primeiro) {
+      ent.saindo = true; ent.lugar = "saindo";
+      const sl = salas.get(ent.sala); sl.copa = sl.copa.filter((x) => x !== id);
+      ir(ent, [{ x: ent.x, y: 66 }, { x: 8, y: 66 }, { x: 8, y: CORREDOR_Y }, PORTA], false);
+    } else ents.delete(id);
+  }
+  primeiro = false;
+  medidas();
+  painel();
+  for (const av of e.avisos || []) mostraAviso(av);
+}
+
+function livreCopa(sl, id) {
+  let i = sl.copa.indexOf(id);
+  if (i < 0) { i = sl.copa.indexOf(null); if (i < 0) i = sl.copa.length; sl.copa[i] = id; }
+  return i;
+}
+function pegaVaga(sl, est, id) {
+  const todas = vagasEstacao(est);
+  const usadas = sl.vagas[est];
+  for (let i = 0; i < todas.length; i++) if (!usadas[i]) { usadas[i] = id; return { ...todas[i], i }; }
+  return null;
+}
+function soltaVaga(sl, op) {
+  if (op.vaga && sl.vagas[op.estacao][op.vaga.i] === op.id) sl.vagas[op.estacao][op.vaga.i] = null;
+}
+function ir(ent, pontos, instantaneo) {
+  if (instantaneo) { const f = pontos[pontos.length - 1]; ent.x = f.x; ent.y = f.y; ent.caminho = []; return; }
+  ent.caminho = pontos.map((p) => ({ x: p.x, y: p.y }));
+}
+
+// ---------- layout ----------
+function medidas() {
+  const palco = document.getElementById("palco");
+  const n = Math.max(1, salas.size);
+  const largura = palco.clientWidth - 16;
+  colunas = Math.max(1, Math.min(n, Math.floor(largura / (SALA_W * 1.8 + VAO))));
+  escala = Math.min(3, largura / (colunas * (SALA_W + VAO) + VAO));
+  if (escala >= 2) escala = Math.floor(escala * 2) / 2;
+  const linhas = Math.ceil(n / colunas);
+  const lw = colunas * (SALA_W + VAO) + VAO, lh = linhas * (SALA_H + VAO + 14) + VAO;
+  const dpr = window.devicePixelRatio || 1;
+  tela.width = Math.round(lw * escala * dpr); tela.height = Math.round(lh * escala * dpr);
+  tela.style.width = Math.round(lw * escala) + "px"; tela.style.height = Math.round(lh * escala) + "px";
+  for (const sl of salas.values()) {
+    sl.ox = VAO + (sl.idx % colunas) * (SALA_W + VAO);
+    sl.oy = VAO + 14 + Math.floor(sl.idx / colunas) * (SALA_H + VAO + 14);
+  }
+  document.getElementById("vazio").hidden = salas.size > 0;
+  tela.hidden = salas.size === 0;
+}
+window.addEventListener("resize", medidas);
+
+// ---------- desenho ----------
+let t = 0;
+function r(x, y, w, h, cor) { ctx.fillStyle = cor; ctx.fillRect(x, y, w, h); }
+function texto(s, x, y, tam, cor, alinha = "left", peso = "600") {
+  ctx.font = `${peso} ${tam}px "Cascadia Mono", Consolas, monospace`;
+  ctx.textAlign = alinha; ctx.textBaseline = "top"; ctx.fillStyle = cor; ctx.fillText(s, x, y);
+}
+
+function desenhaSala(sl) {
+  const piso = PISOS[hash(sl.chave) % PISOS.length];
+  // piso em tábuas
+  for (let y = 28; y < SALA_H; y += 6)
+    for (let x = 0; x < COPA_X; x += 24) {
+      const off = ((y / 6) % 2) * 12;
+      r(x + off - 12, y, 24, 6, piso[(x / 24 + y / 6) % 2 ? 0 : 1]);
+      r(x + off - 12, y + 5, 24, 1, piso[2]);
+    }
+  r(-12, 28, 12, SALA_H - 28, piso[0]);
+  // piso da copa (ladrilho)
+  for (let y = 28; y < SALA_H; y += 8)
+    for (let x = COPA_X; x < SALA_W; x += 8) r(x, y, 8, 8, ((x + y) / 8) % 2 ? "#e9e4d6" : "#cfc8b6");
+  r(COPA_X - 2, 28, 2, SALA_H - 28, "#00000030");
+  // parede do fundo
+  r(0, 0, SALA_W, 28, "#e8dcc4");
+  r(0, 22, SALA_W, 6, "#bfae8e");
+  r(0, 27, SALA_W, 1, "#7d6c50");
+  for (const wx of [14, 64, 236]) {
+    r(wx, 4, 30, 15, "#6b5a40"); r(wx + 2, 6, 26, 11, "#9fd2ee"); r(wx + 2, 6, 26, 4, "#c4e6f7"); r(wx + 14, 6, 2, 11, "#6b5a40");
+  }
+  // placa com o nome da sala
+  const nome = (sl.info?.nome || "").toUpperCase();
+  ctx.font = `700 7px "Cascadia Mono", Consolas, monospace`;
+  const pw = Math.min(170, ctx.measureText(nome).width + 12);
+  r(SALA_W / 2 - pw / 2 - 1, 3, pw + 2, 15, "#000"); r(SALA_W / 2 - pw / 2, 4, pw, 13, "#2b3a2f");
+  ctx.save(); ctx.beginPath(); ctx.rect(SALA_W / 2 - pw / 2 + 3, 4, pw - 6, 13); ctx.clip();
+  texto(nome, SALA_W / 2, 7, 7, "#f2e7c4", "center", "700"); ctx.restore();
+  // paredes laterais e porta
+  r(0, 28, 3, SALA_H - 28, "#7d6c50"); r(SALA_W - 3, 28, 3, SALA_H - 28, "#7d6c50"); r(0, SALA_H - 3, SALA_W, 3, "#7d6c50");
+  r(0, 178, 3, 30, piso[0]); r(0, 176, 5, 2, "#5a3d22"); r(0, 208, 5, 2, "#5a3d22");
+  texto("PORTA", 5, 200, 4, "#00000070");
+  // rótulos das estações
+  for (const [k, e] of Object.entries(ESTACOES)) {
+    texto(e.nome, e.rotuloX, 69, 6, "#ffffffb0", "center", "800");
+    r(e.rotuloX - 20, 77, 40, 1, "#ffffff40");
+  }
+  texto("COPA", COPA_X + 50, 198, 6, "#9c8f73", "center", "800");
+  // copa: balcão, café, filtro, planta, mesa
+  r(286, 28, 46, 16, "#8a6a48"); r(286, 28, 46, 3, "#a5845f"); r(298, 18, 12, 13, "#2c2c34"); r(300, 20, 8, 5, "#5ee08a");
+  r(316, 22, 8, 9, "#c9c9d1"); r(317, 23, 6, 3, "#7fc8ff");
+  r(238, 34, 10, 10, "#7a4b2a"); r(236, 22, 14, 14, "#3f9a4f"); r(239, 19, 8, 6, "#55b865");
+  r(326, 50, 6, 18, "#d7e8f2"); r(326, 50, 6, 6, "#8fc8ec");
+  // mesa redonda
+  r(294, 124, 20, 12, "#8a6a48"); r(296, 122, 16, 2, "#a5845f"); r(302, 136, 4, 8, "#5a3d22");
+}
+
+function frenteMesaGerente(m, ligado, nome) {
+  r(m.x, m.y + 4, m.w, m.h, "#5a3d22"); r(m.x, m.y + 4, m.w, 3, "#7a5432"); r(m.x + 2, m.y + m.h + 4, 3, 4, "#3a2716"); r(m.x + m.w - 5, m.y + m.h + 4, 3, 4, "#3a2716");
+  // monitores
+  for (const mx of [m.x + 27, m.x + 37]) {
+    r(mx, m.y - 6, 10, 8, "#111"); r(mx + 1, m.y - 5, 8, 6, ligado ? (Math.floor(t / 400 + mx) % 3 ? "#4fa3e0" : "#63b8f0") : "#2a2e38");
+    if (ligado) for (let i = 0; i < 3; i++) r(mx + 2, m.y - 4 + i * 2, 2 + ((t / 150 + i * 3 + mx) % 5 | 0), 1, "#d9f2ff");
+    r(mx + 4, m.y + 2, 2, 2, "#111");
+  }
+  // placa de nome
+  r(m.x + 6, m.y + 9, m.w - 12, 7, "#d8c79a"); r(m.x + 6, m.y + 15, m.w - 12, 1, "#8f7f55");
+  ctx.save(); ctx.beginPath(); ctx.rect(m.x + 7, m.y + 9, m.w - 14, 7); ctx.clip();
+  texto(nome ? curto(nome, 15) : "GERENTE", m.x + m.w / 2, m.y + 10.2, 4.2, "#3a2a14", "center", "800"); ctx.restore();
+}
+function frenteMesaOperario(v, ligado, cor, rotulo) {
+  r(v.x, v.y + 2, 32, 12, "#8a6a48"); r(v.x, v.y + 2, 32, 3, "#a5845f"); r(v.x + 1, v.y + 14, 2, 4, "#5a3d22"); r(v.x + 29, v.y + 14, 2, 4, "#5a3d22");
+  r(v.x + 20, v.y - 6, 10, 8, "#111"); r(v.x + 21, v.y - 5, 8, 6, ligado ? (cor || "#4fa3e0") : "#2a2e38");
+  if (ligado) for (let i = 0; i < 3; i++) r(v.x + 22, v.y - 4 + i * 2, 1 + ((t / 120 + i * 2 + v.x) % 6 | 0), 1, "#ffffffcc");
+  r(v.x + 24, v.y + 2, 2, 1, "#111");
+  r(v.x + 6, v.y + 3, 10, 2, "#2c2c34"); // teclado
+  if (rotulo) {
+    ctx.save(); ctx.beginPath(); ctx.rect(v.x + 1, v.y + 6, 30, 7); ctx.clip();
+    texto(rotulo, v.x + 16, v.y + 7, 4.2, "#2a1a0a", "center", "800"); ctx.restore();
+  }
+}
+
+function andando(ent) { return ent.caminho.length > 0; }
+function pernas(ent) {
+  if (!andando(ent)) return PERNAS.parado;
+  return Math.floor(t / 140) % 2 ? PERNAS.passoA : PERNAS.passoB;
+}
+function desenhaPessoa(ent, sentado) {
+  const d = ent.dados || {};
+  const trabalhando = d.status === "trabalhando";
+  const bob = sentado && trabalhando && Math.floor(t / 260 + hash(ent.id)) % 2 ? 1 : 0;
+  const img = corpo(ent, sentado ? PERNAS.parado : pernas(ent));
+  const x = Math.round(ent.x - 6), y = Math.round(sentado ? ent.y - 18 + bob : ent.y - 17);
+  if (d.status === "travado" || d.status === "casa") ctx.globalAlpha = 0.7;
+  if (!sentado) r(x + 2, Math.round(ent.y) - 1, 8, 2, "#00000035");
+  ctx.drawImage(img, x, y);
+  ctx.globalAlpha = 1;
+  ent.caixa = { x, y, w: 12, h: 17 };
+}
+
+function balao(ent) {
+  const d = ent.dados; if (!d) return;
+  const x = Math.round(ent.x), topo = Math.round((ent.lugar === "mesa" || ent.lugar === "copa") && !andando(ent) ? ent.y - 20 : ent.y - 19);
+  let txt = "", cor = "#fff", borda = "#000";
+  if (ent.saindo && ent.tipo === "operario") { txt = "✓ pronto"; cor = "#dff7e6"; }
+  else if (ent.saindo) txt = "👋 indo pra casa";
+  else if (d.status === "esperando") { txt = Math.floor(t / 400) % 2 ? "❗ precisa de você" : "❗"; cor = "#ffd9da"; borda = "#a11"; }
+  else if (d.status === "travado") { txt = "❓ sem sinal " + tempo(Date.now() - d.ultimo); cor = "#ffe8c2"; }
+  else if (d.status === "ocioso") { const ms = Date.now() - d.desde; txt = ms > 15 * 60000 ? (Math.floor(t / 600) % 2 ? "💤 z z" : "💤 z") : "☕ " + tempo(ms); cor = "#eceff5"; }
+  else if (d.status === "supervisionando") { const n = (d.equipe || []).filter((a) => a.status === "trabalhando").length; txt = `👀 ${n} na equipe`; cor = "#dbe8ff"; }
+  else if (d.acao) txt = d.acao;
+  if (!txt) return;
+  const realce = foco === ent.id || mouse?.ent === ent;
+  const max = realce ? 60 : 24;
+  if (txt.length > max) txt = txt.slice(0, max - 1) + "…";
+  ctx.font = `600 5px "Cascadia Mono", Consolas, monospace`;
+  const w = Math.ceil(ctx.measureText(txt).width) + 6, h = 9;
+  let bx = Math.round(x - w / 2);
+  const sl = salas.get(ent.sala);
+  bx = Math.max(2, Math.min(SALA_W - w - 2, bx));
+  const by = topo - h - 3;
+  r(bx - 1, by - 1, w + 2, h + 2, borda); r(bx, by, w, h, cor);
+  r(x - 1, by + h + 1, 3, 1, borda); r(x, by + h + 2, 1, 1, borda);
+  texto(txt, bx + 3, by + 2, 5, "#151515", "left", "600");
+}
+function plaquinha(ent) {
+  const d = ent.dados; if (!d) return;
+  if (ent.tipo === "gerente" && ent.lugar === "mesa" && !andando(ent)) return; // a mesa já diz
+  const nome = ent.tipo === "gerente" ? curto(d.nome, 16) : d.tipo;
+  ctx.font = `700 4.2px "Cascadia Mono", Consolas, monospace`;
+  const w = Math.ceil(ctx.measureText(nome).width) + 4;
+  if (ent.tipo === "operario" && ent.lugar === "mesa" && !andando(ent)) return; // nome na mesa
+  r(Math.round(ent.x - w / 2), Math.round(ent.y + 2), w, 6, "#000000a0");
+  texto(nome, ent.x, ent.y + 2.6, 4.2, "#fff", "center", "700");
+}
+function curto(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+function tempo(ms) {
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return "agora";
+  if (m < 60) return m + " min";
+  const h = Math.floor(m / 60);
+  return h + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
+}
+
+function anda(dt) {
+  const vel = 0.07 * dt; // px lógicos por ms
+  for (const [id, ent] of ents) {
+    if (!ent.caminho.length) continue;
+    const alvo = ent.caminho[0];
+    const dx = alvo.x - ent.x, dy = alvo.y - ent.y, dist = Math.hypot(dx, dy);
+    if (dist <= vel) { ent.x = alvo.x; ent.y = alvo.y; ent.caminho.shift(); }
+    else { ent.x += (dx / dist) * vel; ent.y += (dy / dist) * vel; }
+    if (!ent.caminho.length && ent.saindo) {
+      ents.delete(id);
+      if (ent.tipo === "operario") { const sl = salas.get(ent.sala); if (sl) soltaVaga(sl, ent); }
+    }
+  }
+}
+
+let antes = performance.now();
+function quadro(agora) {
+  const dt = Math.min(100, agora - antes); antes = agora; t = agora;
+  anda(dt);
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, tela.width, tela.height);
+  ctx.imageSmoothingEnabled = false;
+  for (const sl of salas.values()) {
+    if (sl.ox == null) continue;
+    ctx.setTransform(escala * dpr, 0, 0, escala * dpr, sl.ox * escala * dpr, sl.oy * escala * dpr);
+    // título acima da sala
+    const info = sl.info || { gerentes: [] };
+    const nTrab = info.gerentes.reduce((n, g) => n + g.equipe.filter((a) => a.status === "trabalhando").length + (g.status === "trabalhando" ? 1 : 0), 0);
+    const nOc = info.gerentes.filter((g) => g.status === "ocioso").length;
+    texto(`${info.caminho || ""}`, 0, -11, 5, "#8c90a3", "left", "500");
+    texto(`${nTrab} trabalhando · ${nOc} ocioso${nOc === 1 ? "" : "s"}`, SALA_W, -11, 5, "#c9ccd8", "right", "700");
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, SALA_W, SALA_H); ctx.clip();
+    desenhaSala(sl);
+
+    const daSala = [...ents.values()].filter((e) => e.sala === sl.chave);
+    const sentadoNaMesa = (e) => e.lugar === "mesa" && !andando(e) && e.x === e.assento?.x && e.y === e.assento?.y;
+    // mesas de gerente
+    MESAS_GERENTE.forEach((m, i) => {
+      const id = sl.mesas[i];
+      const ent = id && ents.get(id);
+      const sentado = ent && ent.tipo === "gerente" && sentadoNaMesa(ent);
+      const ligado = sentado && ["trabalhando", "supervisionando", "esperando"].includes(ent.dados?.status);
+      r(m.x + 10, m.y - 10, 12, 14, "#262833"); r(m.x + 11, m.y - 9, 10, 4, "#363a48");
+      if (sentado) desenhaPessoa(ent, true);
+      if (id || i === 0) frenteMesaGerente(m, ligado, ent?.dados?.nome);
+    });
+    // mesas dos operários
+    for (const est of Object.keys(ESTACOES)) {
+      vagasEstacao(est).forEach((v, i) => {
+        const id = sl.vagas[est][i];
+        const ent = id && ents.get(id);
+        const sentado = ent && sentadoNaMesa(ent);
+        r(v.x + 7, v.y - 9, 10, 11, "#262833"); r(v.x + 8, v.y - 8, 8, 3, "#363a48");
+        if (sentado) desenhaPessoa(ent, true);
+        const cor = ent ? COR_TIPO[ent.dados?.tipo] : null;
+        frenteMesaOperario(v, sentado && ent.dados?.status === "trabalhando", cor ? escurece(cor, 0.85) : null, ent ? curto(ent.dados?.tipo, 12) : "");
+      });
+    }
+    // sofá da copa
+    r(244, 68, 58, 10, "#a8423c"); r(244, 68, 58, 3, "#c4544c");
+    for (const e of daSala) if (e.lugar === "copa" && !andando(e) && e.assento?.tipo === "sofa") desenhaPessoa(e, true);
+    r(244, 78, 58, 8, "#c4544c"); r(240, 70, 6, 18, "#8e3530"); r(300, 70, 6, 18, "#8e3530"); r(244, 85, 58, 2, "#6e2824");
+    // cadeiras da mesa
+    for (const e of daSala) if (e.lugar === "copa" && !andando(e) && e.assento?.tipo === "cadeira") {
+      desenhaPessoa(e, true);
+      r(e.assento.x - 6, e.assento.y - 2, 12, 5, "#5a6b8a");
+      if (e.dados?.status === "ocioso") { r(e.assento.x + (e.assento.x < 300 ? 8 : -12), e.assento.y - 12, 4, 4, "#f4f1e8"); r(e.assento.x + (e.assento.x < 300 ? 8 : -12), e.assento.y - 12, 4, 1, "#6b3f1f"); }
+    }
+    // xícaras no sofá
+    for (const e of daSala) if (e.lugar === "copa" && !andando(e) && e.assento?.tipo === "sofa") { r(e.x + 5, e.y - 9, 3, 3, "#f4f1e8"); r(e.x + 5, e.y - 9, 3, 1, "#6b3f1f"); }
+    // em pé / andando
+    const soltos = daSala.filter((e) => !(sentadoNaMesa(e)) && !(e.lugar === "copa" && !andando(e) && e.assento?.tipo !== "pe")).sort((a, b) => a.y - b.y);
+    for (const e of soltos) desenhaPessoa(e, false);
+    // camada de cima: balões, nomes, marcação de foco
+    for (const e of daSala) {
+      plaquinha(e);
+      if (foco === e.id && e.caixa) { const k = Math.floor(t / 300) % 2; r(e.caixa.x + 4, e.caixa.y - 16 - k, 4, 3, "#f2b632"); r(e.caixa.x + 5, e.caixa.y - 13 - k, 2, 2, "#f2b632"); }
+    }
+    const ordem = daSala.slice().sort((a, b) => (foco === a.id || mouse?.ent === a) - (foco === b.id || mouse?.ent === b) || a.y - b.y);
+    for (const e of ordem) balao(e);
+    ctx.restore();
+  }
+  requestAnimationFrame(quadro);
+}
+requestAnimationFrame(quadro);
+
+// ---------- painel ----------
+const NOME_MODELO = (m) => {
+  const x = String(m || "").match(/claude-(\w+)-(\d+)(?:-(\d+))?/);
+  return x ? x[1][0].toUpperCase() + x[1].slice(1) + " " + x[2] + (x[3] && x[3].length < 3 ? "." + x[3] : "") : m || "";
+};
+const dinheiro = (v) => "US$ " + (v < 10 ? v.toFixed(2) : v.toFixed(0));
+const ROTULO = { trabalhando: "trabalhando", supervisionando: "esperando a equipe", esperando: "esperando você", travado: "sem sinal", ocioso: "ocioso", casa: "em casa", concluido: "concluído", sumiu: "sumiu" };
+
+function painel() {
+  const el = document.getElementById("ponto");
+  const agora = Date.now();
+  let n = { trab: 0, esp: 0, trav: 0, oc: 0, op: 0 }, custo = 0;
+  let html = "";
+  const casa = [];
+  for (const s of dados.salas) {
+    const presentes = s.gerentes.filter((g) => g.status !== "casa");
+    for (const g of s.gerentes) {
+      custo += g.custo + g.custoEquipe;
+      if (g.status === "casa") { casa.push(g); continue; }
+      if (g.status === "trabalhando" || g.status === "supervisionando") n.trab++;
+      if (g.status === "esperando") n.esp++;
+      if (g.status === "travado") n.trav++;
+      if (g.status === "ocioso") n.oc++;
+      for (const a of g.equipe) {
+        if (a.status === "trabalhando") { n.trab++; n.op++; }
+        if (a.status === "travado") { n.trav++; n.op++; }
+      }
+    }
+    if (!presentes.length) continue;
+    html += `<div class="sala"><div class="cab"><b>${esc(s.nome)}</b><small title="${esc(s.caminho || "")}">${presentes.length} gerente${presentes.length > 1 ? "s" : ""}</small></div>`;
+    for (const g of presentes) {
+      const quando = g.status === "ocioso" ? "há " + tempo(agora - g.desde) : g.status === "travado" ? "sem sinal há " + tempo(agora - g.ultimo) : "";
+      html += `<div class="pessoa${foco === g.id ? " foco" : ""}" data-id="${g.id}">
+        <span class="bola st-${g.status}"></span>
+        <span class="nome" title="${esc(g.nome)}">${esc(g.nome)}</span>
+        <span class="val">${dinheiro(g.custo + g.custoEquipe)}</span>
+        <span class="meta">${ROTULO[g.status]}${quando ? " " + quando : ""} · ${NOME_MODELO(g.modelo)}${g.acao && g.status !== "ocioso" ? " · " + esc(g.acao) : ""}</span>
+      </div>`;
+      const ativos = g.equipe.filter((a) => a.status === "trabalhando" || a.status === "travado");
+      const feitos = g.equipe.filter((a) => a.status === "concluido").sort((a, b) => b.fim - a.fim);
+      for (const a of ativos) {
+        html += `<div class="pessoa operario${foco === a.id ? " foco" : ""}" data-id="${a.id}">
+          <span class="bola st-${a.status}"></span>
+          <span class="nome" title="${esc(a.descricao)}"><span class="tag" style="background:${COR_TIPO[a.tipo] || "#ccc"}">${esc(a.tipo)}</span>${esc(a.descricao)}</span>
+          <span class="val">${dinheiro(a.custo)}</span>
+          <span class="meta">${a.status === "travado" ? "sem sinal há " + tempo(agora - a.ultimo) : tempo(agora - a.inicio) + " trabalhando"} · ${NOME_MODELO(a.modelo)} · ${esc(a.acao || "")}</span>
+        </div>`;
+      }
+      if (feitos.length) {
+        const c = feitos.reduce((t, a) => t + a.custo, 0);
+        html += `<details class="concl"><summary>${feitos.length} operário${feitos.length > 1 ? "s" : ""} já entregou · ${dinheiro(c)}</summary>${feitos
+          .map((a) => `<div title="${esc(a.descricao)}">✓ <span class="tag" style="background:${COR_TIPO[a.tipo] || "#ccc"}">${esc(a.tipo)}</span>${esc(a.descricao)} · ${tempo((a.fim || a.ultimo) - a.inicio)} · ${dinheiro(a.custo)}</div>`)
+          .join("")}</details>`;
+      }
+    }
+    html += `</div>`;
+  }
+  if (casa.length) {
+    html += `<details class="concl" style="margin:0 12px 10px"><summary>🏠 ${casa.length} em casa (ocioso há mais de 3 h)</summary>${casa
+      .sort((a, b) => b.ultimo - a.ultimo)
+      .map((g) => `<div title="${esc(g.nome)}">${esc(g.nome)} · desde ${new Date(g.desde).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${dinheiro(g.custo + g.custoEquipe)}</div>`)
+      .join("")}</details>`;
+  }
+  const aberto = new Set([...el.querySelectorAll("details[open] summary")].map((s) => s.textContent.replace(/[\d.,$ US]+/g, "")));
+  el.innerHTML = html || `<div class="legenda">Ninguém por aqui.</div>`;
+  el.querySelectorAll("details summary").forEach((s) => { if (aberto.has(s.textContent.replace(/[\d.,$ US]+/g, ""))) s.parentElement.open = true; });
+  document.getElementById("n-trab").textContent = n.trab;
+  document.getElementById("n-esp").textContent = n.esp;
+  document.getElementById("n-trav").textContent = n.trav;
+  document.getElementById("n-oc").textContent = n.oc;
+  document.getElementById("n-op").textContent = n.op;
+  document.getElementById("chip-esp").classList.toggle("alerta", n.esp > 0);
+  document.getElementById("custo").textContent = dinheiro(custo);
+  document.getElementById("janela").textContent = dados.janelaHoras || 12;
+  document.title = (n.esp ? `(${n.esp}❗) ` : "") + "Escritório dos agentes";
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+
+document.getElementById("ponto").addEventListener("click", (ev) => {
+  const p = ev.target.closest(".pessoa"); if (!p) return;
+  foco = foco === p.dataset.id ? null : p.dataset.id;
+  painel();
+  const ent = ents.get(foco); const sl = ent && salas.get(ent.sala);
+  if (sl) document.getElementById("palco").scrollTo({ top: Math.max(0, (sl.oy - 20) * escala), behavior: "smooth" });
+});
+
+// dica ao passar o mouse
+const dica = document.getElementById("dica");
+tela.addEventListener("mousemove", (ev) => {
+  const b = tela.getBoundingClientRect();
+  const lx = (ev.clientX - b.left) / escala, ly = (ev.clientY - b.top) / escala;
+  let achou = null;
+  for (const e of ents.values()) {
+    const sl = salas.get(e.sala); if (!sl || !e.caixa) continue;
+    const x = lx - sl.ox, y = ly - sl.oy;
+    if (x >= e.caixa.x - 2 && x <= e.caixa.x + 14 && y >= e.caixa.y - 2 && y <= e.caixa.y + 20) achou = e;
+  }
+  mouse = achou ? { ent: achou } : null;
+  tela.style.cursor = achou ? "pointer" : "default";
+  if (!achou) { dica.style.display = "none"; return; }
+  const d = achou.dados || {};
+  const linhas = achou.tipo === "gerente"
+    ? [`GERENTE · ${d.nome}`, `${ROTULO[d.status]} · ${NOME_MODELO(d.modelo)}`, d.acao ? `última ação: ${d.acao}` : "", `equipe: ${d.equipe.filter((a) => a.status === "trabalhando").length} trabalhando, ${d.equipe.filter((a) => a.status === "concluido").length} entregues`, `tokens: ${(d.tokens / 1e6).toFixed(1)} mi · ${dinheiro(d.custo)} (+ equipe ${dinheiro(d.custoEquipe)})`]
+    : [`OPERÁRIO · ${d.tipo}`, d.descricao, `${ROTULO[d.status]} há ${tempo(Date.now() - d.inicio)} · ${NOME_MODELO(d.modelo)}`, d.acao ? `agora: ${d.acao}` : "", `tokens: ${(d.tokens / 1e3).toFixed(0)} mil · ${dinheiro(d.custo)}`];
+  dica.textContent = linhas.filter(Boolean).join("\n");
+  dica.style.display = "block";
+  dica.style.left = Math.min(window.innerWidth - 350, ev.clientX + 14) + "px";
+  dica.style.top = ev.clientY + 14 + "px";
+});
+tela.addEventListener("mouseleave", () => { mouse = null; dica.style.display = "none"; });
+tela.addEventListener("click", () => {
+  if (!mouse) { foco = null; painel(); return; }
+  foco = mouse.ent.id; painel();
+  document.querySelector(`.pessoa[data-id="${foco}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+});
+
+// ---------- avisos e som ----------
+let som = localStorage.getItem("escritorio-som") !== "0";
+const btSom = document.getElementById("som");
+const atualizaSom = () => (btSom.textContent = som ? "🔊 som" : "🔇 mudo");
+atualizaSom();
+btSom.onclick = () => { som = !som; localStorage.setItem("escritorio-som", som ? "1" : "0"); atualizaSom(); if (som) toca("concluido"); };
+const btNotif = document.getElementById("notif");
+btNotif.onclick = async () => {
+  if (!("Notification" in window)) return alert("Este navegador não tem avisos do sistema.");
+  const p = await Notification.requestPermission();
+  btNotif.textContent = p === "granted" ? "🔔 avisos ligados" : "🔕 avisos negados";
+};
+if ("Notification" in window && Notification.permission === "granted") btNotif.textContent = "🔔 avisos ligados";
+
+let audio;
+function toca(tipo) {
+  if (!som) return;
+  try {
+    audio = audio || new AudioContext();
+    const notas = { concluido: [784, 1047], pronto: [659, 880, 1175], esperando: [880, 0, 880, 0, 880], travado: [330, 262] }[tipo] || [600];
+    let q = audio.currentTime;
+    for (const f of notas) {
+      if (f) {
+        const o = audio.createOscillator(), g = audio.createGain();
+        o.type = "square"; o.frequency.value = f;
+        g.gain.setValueAtTime(0.06, q); g.gain.exponentialRampToValueAtTime(0.001, q + 0.12);
+        o.connect(g).connect(audio.destination); o.start(q); o.stop(q + 0.13);
+      }
+      q += 0.11;
+    }
+  } catch { /* sem áudio */ }
+}
+function mostraAviso(av) {
+  const caixa = document.getElementById("avisos");
+  const div = document.createElement("div");
+  div.className = "aviso " + av.tipo;
+  div.textContent = { concluido: "✓ ", pronto: "🔵 ", esperando: "❗ ", travado: "❓ " }[av.tipo] + av.texto;
+  caixa.prepend(div);
+  setTimeout(() => div.remove(), av.tipo === "esperando" ? 15000 : 7000);
+  while (caixa.children.length > 5) caixa.lastChild.remove();
+  toca(av.tipo);
+  if (document.hidden && "Notification" in window && Notification.permission === "granted" && av.tipo !== "concluido")
+    new Notification("Escritório dos agentes", { body: av.texto, tag: av.id + av.tipo });
+}
+
+// ---------- conexão ----------
+function conecta() {
+  const fonte = new EventSource("/eventos");
+  fonte.onmessage = (m) => { try { aplicaEstado(JSON.parse(m.data)); } catch (e) { console.error(e); } };
+  fonte.onerror = () => { fonte.close(); setTimeout(conecta, 2000); };
+}
+conecta();
+setInterval(() => dados.salas.length && painel(), 30000);

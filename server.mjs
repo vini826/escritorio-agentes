@@ -1,0 +1,436 @@
+// Escritório dos agentes: lê as transcrições do Claude Code e mostra quem está trabalhando.
+// Sem dependências. Rodar: node server.mjs [--porta 3300]
+import http from "node:http";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import { fileURLToPath } from "node:url";
+
+const AQUI = path.dirname(fileURLToPath(import.meta.url));
+const arg = (nome, padrao) => {
+  const i = process.argv.indexOf(nome);
+  return i > -1 ? process.argv[i + 1] : padrao;
+};
+const PORTA = Number(arg("--porta", process.env.ESCRITORIO_PORTA || 3300));
+const PASTA = path.join(os.homedir(), ".claude", "projects");
+const JANELA_H = Number(arg("--horas", 12)); // sessões mexidas nas últimas N horas
+const MIN = 60_000;
+const TRAVADO_MS = 5 * MIN; // sem sinal de vida enquanto trabalha
+const CASA_MS = 3 * 60 * MIN; // ocioso há mais disso: foi pra casa
+
+// Preço de API por milhão de tokens (US$). Estimativa: no plano Max não é cobrado assim.
+const PRECOS = [
+  ["claude-fable-5-2", { in: 8, out: 40, cr: 0.2 }],
+  ["claude-mythos-5-2", { in: 8, out: 40, cr: 0.2 }],
+  ["claude-fable", { in: 10, out: 50, cr: 1 }],
+  ["claude-opus-5-5", { in: 4, out: 20, cr: 0.2 }],
+  ["claude-opus", { in: 5, out: 25, cr: 0.5 }],
+  ["claude-sonnet-5-5", { in: 2, out: 10, cr: 0.1 }],
+  ["claude-sonnet", { in: 2, out: 10, cr: 0.2 }],
+  ["claude-haiku-5-5", { in: 0.1, out: 0.5, cr: 0.01 }],
+  ["claude-haiku", { in: 1, out: 5, cr: 0.1 }],
+];
+function preco(modelo) {
+  const p = PRECOS.find(([k]) => (modelo || "").startsWith(k));
+  return p ? p[1] : { in: 4, out: 20, cr: 0.2 };
+}
+function custoDe(modelo, u) {
+  const p = preco(modelo);
+  const c5 = u.cache_creation?.ephemeral_5m_input_tokens ?? u.cache_creation_input_tokens ?? 0;
+  const c1 = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+  return (
+    ((u.input_tokens || 0) * p.in +
+      (u.output_tokens || 0) * p.out +
+      c5 * p.in * 1.25 +
+      c1 * p.in * 2 +
+      (u.cache_read_input_tokens || 0) * p.cr) /
+    1e6
+  );
+}
+
+// ---------- estado ----------
+const sessoes = new Map(); // sessionId -> gerente
+const agentes = new Map(); // agentId -> operário
+const arquivos = new Map(); // caminho -> { pos, resto, alvo }
+let primeiraLeitura = true;
+const avisos = []; // fila para o navegador
+
+function novoContador() {
+  return { entrada: 0, saida: 0, cache: 0, custo: 0, ids: new Set() };
+}
+function gerente(id) {
+  let s = sessoes.get(id);
+  if (!s) {
+    s = {
+      id, titulo: "", prompt: "", cwd: "", modelo: "", tok: novoContador(),
+      pendentes: new Map(), turno: false, ultimo: 0, inicio: 0, acao: "", acaoTs: 0,
+      hookEsperando: null, fimTurno: 0,
+    };
+    sessoes.set(id, s);
+  }
+  return s;
+}
+function operario(id, sessao) {
+  let a = agentes.get(id);
+  if (!a) {
+    a = {
+      id, sessao, tipo: "agente", descricao: "", modelo: "", tok: novoContador(),
+      pendentes: new Map(), ultimo: 0, inicio: 0, acao: "", acaoTs: 0, terminou: false, fim: 0,
+    };
+    agentes.set(id, a);
+  }
+  return a;
+}
+
+const base = (p) => (p ? String(p).split(/[\\/]/).filter(Boolean).pop() : "");
+const corta = (t, n) => {
+  t = String(t || "").replace(/\s+/g, " ").trim();
+  return t.length > n ? t.slice(0, n - 1) + "…" : t;
+};
+function descreveAcao(nome, inp = {}) {
+  switch (nome) {
+    case "Read": return "📖 lendo " + base(inp.file_path);
+    case "Edit": case "MultiEdit": return "✏️ editando " + base(inp.file_path);
+    case "Write": return "📝 escrevendo " + base(inp.file_path);
+    case "NotebookEdit": return "✏️ notebook " + base(inp.notebook_path);
+    case "Bash": case "PowerShell": return "▶ " + corta(inp.description || inp.command, 34);
+    case "Grep": return "🔎 procurando " + corta(inp.pattern, 22);
+    case "Glob": return "🔎 arquivos " + corta(inp.pattern, 22);
+    case "WebSearch": return "🌐 pesquisando " + corta(inp.query, 22);
+    case "WebFetch": return "🌐 lendo site";
+    case "Agent": case "Task": return "📣 chamou " + (inp.subagent_type || "agente");
+    case "AskUserQuestion": return "❓ perguntando pra você";
+    case "ExitPlanMode": return "📋 plano pra você aprovar";
+    case "Skill": return "🧰 skill " + corta(inp.skill, 20);
+    case "SendMessage": return "💬 mensagem";
+    case "ToolSearch": return "🧰 carregando ferramentas";
+    case "Workflow": return "🏭 workflow";
+    case "SubagentHandback": return "📦 entregando o relatório";
+    case "TaskStop": return "✋ parando tarefa";
+    case "Monitor": return "⏳ esperando processo";
+  }
+  if (nome?.startsWith("mcp__ccd_")) return ""; // controles do app, não é trabalho
+  if (nome?.startsWith("mcp__")) {
+    const partes = nome.split("__");
+    return "🔌 " + corta(partes.slice(2).join(" ").replace(/_/g, " "), 26);
+  }
+  return "⚙️ " + corta(nome, 26);
+}
+const ESPERA_VOCE = new Set(["AskUserQuestion", "ExitPlanMode"]);
+
+function somaUso(alvo, msg) {
+  if (!msg?.usage || !msg.model || msg.model === "<synthetic>") return;
+  const id = msg.id || Math.random();
+  if (alvo.tok.ids.has(id)) return; // a mesma resposta vem repetida em várias linhas
+  alvo.tok.ids.add(id);
+  const u = msg.usage;
+  alvo.tok.entrada += u.input_tokens || 0;
+  alvo.tok.saida += u.output_tokens || 0;
+  alvo.tok.cache += (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+  alvo.tok.custo += custoDe(msg.model, u);
+  alvo.modelo = msg.model;
+}
+
+function processaLinha(o, alvo, ehGerente) {
+  const ts = o.timestamp ? Date.parse(o.timestamp) : 0;
+  if (ts) {
+    if (!alvo.inicio) alvo.inicio = ts;
+    if (ts > alvo.ultimo) alvo.ultimo = ts;
+  }
+  if (ehGerente) {
+    if (o.cwd && !alvo.cwd) alvo.cwd = o.cwd;
+    if (o.type === "custom-title" && o.customTitle) alvo.titulo = o.customTitle;
+    else if (o.type === "agent-name" && o.agentName && !alvo.titulo) alvo.titulo = o.agentName;
+    else if (o.type === "last-prompt" && o.lastPrompt) alvo.prompt = o.lastPrompt;
+    if (o.type === "system" && o.subtype === "stop_hook_summary") fimDeTurno(alvo, ts);
+  }
+  if (o.type === "user" && o.message && !o.isMeta) {
+    const c = o.message.content;
+    const blocos = Array.isArray(c) ? c : [{ type: "text", text: String(c ?? "") }];
+    let novoPedido = false;
+    for (const b of blocos) {
+      if (b.type === "tool_result") alvo.pendentes.delete(b.tool_use_id);
+      else if (b.type === "text" && b.text) novoPedido = true;
+    }
+    if (ehGerente && novoPedido) {
+      alvo.turno = true;
+      alvo.hookEsperando = null;
+      const txt = blocos.find((b) => b.type === "text")?.text || "";
+      if (!/^\s*</.test(txt) && !alvo.prompt) alvo.prompt = txt;
+    }
+  }
+  if (o.type === "assistant" && o.message) {
+    somaUso(alvo, o.message);
+    for (const b of o.message.content || []) {
+      if (b.type === "tool_use") {
+        alvo.pendentes.set(b.id, { nome: b.name, ts });
+        const d = descreveAcao(b.name, b.input);
+        if (d) { alvo.acao = d; alvo.acaoTs = ts; }
+      } else if (b.type === "text" && b.text?.trim() && !ehGerente) {
+        alvo.acao = "💭 " + corta(b.text, 30); alvo.acaoTs = ts;
+      }
+    }
+    if (ehGerente) {
+      alvo.turno = true;
+      if (o.message.stop_reason === "end_turn") fimDeTurno(alvo, ts);
+    }
+  }
+}
+function fimDeTurno(s, ts) {
+  if (!s.turno) return;
+  s.turno = false;
+  s.pendentes.clear();
+  s.fimTurno = ts || Date.now();
+  if (!primeiraLeitura) aviso("pronto", s.id, `${nomeGerente(s)} terminou: sua vez`);
+}
+
+async function leNovas(caminho, aoLer) {
+  let st;
+  try { st = await fsp.stat(caminho); } catch { return false; }
+  let reg = arquivos.get(caminho);
+  if (!reg) { reg = { pos: 0, resto: "", mtime: 0 }; arquivos.set(caminho, reg); }
+  if (st.size < reg.pos) { reg.pos = 0; reg.resto = ""; }
+  if (st.size === reg.pos) return false;
+  const fh = await fsp.open(caminho, "r");
+  try {
+    const PEDACO = 8 * 1024 * 1024;
+    while (reg.pos < st.size) {
+      const n = Math.min(PEDACO, st.size - reg.pos);
+      const buf = Buffer.alloc(n);
+      const { bytesRead } = await fh.read(buf, 0, n, reg.pos);
+      reg.pos += bytesRead;
+      const texto = reg.resto + buf.toString("utf8", 0, bytesRead);
+      const linhas = texto.split("\n");
+      reg.resto = linhas.pop();
+      for (const l of linhas) {
+        if (!l.trim()) continue;
+        try { aoLer(JSON.parse(l)); } catch { /* linha quebrada */ }
+      }
+      if (bytesRead === 0) break;
+    }
+  } finally { await fh.close(); }
+  return true;
+}
+
+async function varre() {
+  const limite = Date.now() - JANELA_H * 60 * MIN;
+  let projetos = [];
+  try { projetos = await fsp.readdir(PASTA, { withFileTypes: true }); } catch { return; }
+  for (const p of projetos) {
+    if (!p.isDirectory()) continue;
+    const dir = path.join(PASTA, p.name);
+    let itens;
+    try { itens = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    for (const it of itens) {
+      if (!it.isFile() || !it.name.endsWith(".jsonl")) continue;
+      const arq = path.join(dir, it.name);
+      let st;
+      try { st = await fsp.stat(arq); } catch { continue; }
+      if (st.mtimeMs < limite && !sessoes.has(it.name.slice(0, -6))) continue;
+      const id = it.name.slice(0, -6);
+      const s = gerente(id);
+      await leNovas(arq, (o) => processaLinha(o, s, true));
+      await varreOperarios(path.join(dir, id), id, limite);
+    }
+  }
+  primeiraLeitura = false;
+}
+
+async function varreOperarios(dirSessao, sessaoId, limite) {
+  const dir = path.join(dirSessao, "subagents");
+  let itens;
+  try { itens = await fsp.readdir(dir); } catch { return; }
+  for (const nome of itens) {
+    if (!nome.endsWith(".jsonl")) continue;
+    const arq = path.join(dir, nome);
+    const id = nome.replace(/^agent-/, "").replace(/\.jsonl$/, "");
+    let st;
+    try { st = await fsp.stat(arq); } catch { continue; }
+    if (st.mtimeMs < limite && !agentes.has(id)) continue;
+    const a = operario(id, sessaoId);
+    const mudou = await leNovas(arq, (o) => processaLinha(o, a, false));
+    const metaArq = arq.replace(/\.jsonl$/, ".meta.json");
+    try {
+      const mst = await fsp.stat(metaArq);
+      const reg = arquivos.get(metaArq);
+      if (!reg || reg.mtime !== mst.mtimeMs || mudou) {
+        arquivos.set(metaArq, { mtime: mst.mtimeMs });
+        const m = JSON.parse(await fsp.readFile(metaArq, "utf8"));
+        a.tipo = m.agentType || a.tipo;
+        a.descricao = m.description || a.descricao;
+        if (!a.modelo) a.modelo = m.model || "";
+        a.profundidade = m.spawnDepth || 1;
+        if (m.finished && !a.terminou) {
+          a.terminou = true;
+          a.fim = a.ultimo || mst.mtimeMs;
+          if (!primeiraLeitura) aviso("concluido", a.id, `${a.tipo} terminou: ${corta(a.descricao, 40)}`);
+        }
+      }
+    } catch { /* sem meta ainda */ }
+  }
+}
+
+// ---------- status ----------
+function nomeGerente(s) {
+  return corta(s.titulo || s.prompt || "sessão " + s.id.slice(0, 6), 40);
+}
+function sala(cwd) {
+  if (!cwd) return { chave: "?", nome: "Sem pasta" };
+  const norm = cwd.replace(/\//g, "\\").replace(/\\+$/, "");
+  const m = norm.match(/^(.*)\\\.claude\\worktrees\\([^\\]+)/i);
+  const nome = m ? `${base(m[1])} · ${m[2]}` : base(norm) || norm;
+  return { chave: norm.toLowerCase(), nome, caminho: norm };
+}
+
+const estadoAnterior = new Map();
+function estado() {
+  const agora = Date.now();
+  const salas = new Map();
+  const equipes = new Map();
+  for (const a of agentes.values()) {
+    if (!equipes.has(a.sessao)) equipes.set(a.sessao, []);
+    equipes.get(a.sessao).push(a);
+  }
+  for (const s of sessoes.values()) {
+    const equipe = (equipes.get(s.id) || []).map((a) => {
+      let status = "trabalhando";
+      if (a.terminou) status = "concluido";
+      else if (agora - a.ultimo > 45 * MIN) status = "sumiu";
+      else if (agora - a.ultimo > TRAVADO_MS) status = "travado";
+      return {
+        id: a.id, tipo: a.tipo, descricao: a.descricao, modelo: a.modelo, status,
+        acao: a.acao, inicio: a.inicio, fim: a.fim, ultimo: a.ultimo,
+        tokens: a.tok.entrada + a.tok.saida + a.tok.cache, saida: a.tok.saida, custo: a.tok.custo,
+        profundidade: a.profundidade || 1,
+      };
+    });
+    const ativos = equipe.filter((a) => a.status === "trabalhando" || a.status === "travado");
+    const pend = [...s.pendentes.values()];
+    let status;
+    if (pend.some((p) => ESPERA_VOCE.has(p.nome)) || (s.hookEsperando && s.hookEsperando.ts >= s.ultimo - 1000))
+      status = "esperando";
+    else if (s.turno && agora - s.ultimo < TRAVADO_MS) status = "trabalhando";
+    else if (s.turno && ativos.length) status = "supervisionando";
+    else if (s.turno && agora - s.ultimo < 30 * MIN) status = "travado";
+    else if (ativos.length) status = "supervisionando";
+    else status = agora - s.ultimo > CASA_MS ? "casa" : "ocioso";
+    if (!s.cwd && !equipe.length && !s.tok.ids.size) continue; // arquivo vazio
+    const r = sala(s.cwd);
+    if (!salas.has(r.chave)) salas.set(r.chave, { ...r, gerentes: [] });
+    const custoEquipe = equipe.reduce((t, a) => t + a.custo, 0);
+    salas.get(r.chave).gerentes.push({
+      id: s.id, nome: nomeGerente(s), modelo: s.modelo, status,
+      acao: status === "esperando" && s.hookEsperando ? "✋ " + corta(s.hookEsperando.msg, 30) : s.acao,
+      desde: status === "ocioso" || status === "casa" ? s.fimTurno || s.ultimo : s.ultimo,
+      inicio: s.inicio, ultimo: s.ultimo,
+      tokens: s.tok.entrada + s.tok.saida + s.tok.cache, saida: s.tok.saida,
+      custo: s.tok.custo, custoEquipe, equipe,
+    });
+  }
+  // avisos de mudança de status (travado / esperando)
+  for (const sl of salas.values())
+    for (const g of sl.gerentes) {
+      const antes = estadoAnterior.get(g.id);
+      if (antes && antes !== g.status && !primeiraLeitura) {
+        if (g.status === "esperando") aviso("esperando", g.id, `${g.nome} está esperando você`);
+        if (g.status === "travado") aviso("travado", g.id, `${g.nome} parou de dar sinal`);
+      }
+      estadoAnterior.set(g.id, g.status);
+      for (const a of g.equipe) {
+        const k = "a:" + a.id;
+        const ant = estadoAnterior.get(k);
+        if (ant && ant !== a.status && a.status === "travado" && !primeiraLeitura)
+          aviso("travado", a.id, `${a.tipo} (${corta(a.descricao, 30)}) parou de dar sinal`);
+        estadoAnterior.set(k, a.status);
+      }
+    }
+  const lista = [...salas.values()]
+    .map((sl) => ({ ...sl, ultimo: Math.max(...sl.gerentes.map((g) => g.ultimo)) }))
+    .sort((a, b) => b.ultimo - a.ultimo);
+  return { agora, janelaHoras: JANELA_H, salas: lista, avisos: avisos.splice(0) };
+}
+
+function aviso(tipo, id, texto) {
+  avisos.push({ tipo, id, texto, ts: Date.now() });
+}
+
+// ---------- hooks (aviso instantâneo de permissão) ----------
+function recebeHook(h) {
+  if (!h?.session_id) return;
+  const s = sessoes.get(h.session_id);
+  if (!s) return;
+  const ev = h.hook_event_name;
+  if (ev === "PermissionRequest") {
+    s.hookEsperando = { msg: "permissão: " + (h.tool_name || "ferramenta"), ts: Date.now() };
+    s.ultimo = Math.max(s.ultimo, Date.now() - 500);
+  } else if (ev === "Notification") {
+    const msg = String(h.message || "");
+    if (/permiss|permission|approve|aprova/i.test(msg) || h.notification_type === "permission_prompt") {
+      s.hookEsperando = { msg, ts: Date.now() };
+      s.ultimo = Math.max(s.ultimo, Date.now() - 500);
+    }
+  } else if (ev === "UserPromptSubmit" || ev === "PostToolUse") {
+    s.hookEsperando = null;
+  } else if (ev === "Stop") {
+    s.hookEsperando = null;
+  }
+  agendaEnvio(true);
+}
+
+// ---------- servidor ----------
+const clientes = new Set();
+let ultimoJson = "";
+let timer = null;
+function agendaEnvio(forcar) {
+  if (timer) return;
+  timer = setTimeout(async () => {
+    timer = null;
+    await varre();
+    const e = estado();
+    const json = JSON.stringify(e);
+    const semAvisos = JSON.stringify({ ...e, agora: 0, avisos: [] });
+    if (!forcar && semAvisos === ultimoJson && !e.avisos.length) return;
+    ultimoJson = semAvisos;
+    for (const c of clientes) c.write(`data: ${json}\n\n`);
+  }, forcar ? 50 : 0);
+}
+
+const TIPOS = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
+const servidor = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://x");
+  if (req.method === "POST" && url.pathname === "/hook") {
+    let corpo = "";
+    req.on("data", (c) => { corpo += c; if (corpo.length > 1e6) req.destroy(); });
+    req.on("end", () => {
+      try { recebeHook(JSON.parse(corpo)); } catch { /* ignora */ }
+      res.writeHead(204).end();
+    });
+    return;
+  }
+  if (url.pathname === "/eventos") {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    clientes.add(res);
+    res.write(`data: ${JSON.stringify(estado())}\n\n`);
+    req.on("close", () => clientes.delete(res));
+    return;
+  }
+  if (url.pathname === "/estado") {
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(estado()));
+    return;
+  }
+  const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+  const arq = path.join(AQUI, "public", path.normalize(rel).replace(/^(\.\.[\\/])+/, ""));
+  if (!arq.startsWith(path.join(AQUI, "public"))) return res.writeHead(403).end();
+  fs.readFile(arq, (err, dados) => {
+    if (err) return res.writeHead(404).end("não achei");
+    res.writeHead(200, { "content-type": TIPOS[path.extname(arq)] || "application/octet-stream", "cache-control": "no-store" }).end(dados);
+  });
+});
+
+await varre();
+servidor.listen(PORTA, "127.0.0.1", () => {
+  console.log(`Escritório dos agentes em http://localhost:${PORTA} (sessões das últimas ${JANELA_H} h)`);
+});
+setInterval(() => agendaEnvio(false), 1500);
+setInterval(() => { for (const c of clientes) c.write(": ping\n\n"); }, 20000);
