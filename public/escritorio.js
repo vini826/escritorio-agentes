@@ -181,7 +181,7 @@ function aplicaEstado(e) {
         sl.copa = sl.copa.filter((x) => x !== g.id);
         ent.lugar = "mesa"; ent.assento = naMesa;
         ir(ent, [{ x: COPA_X - 4, y: ent.y }, { x: COPA_X - 4, y: 66 }, { x: naMesa.x, y: 66 }, naMesa], primeiro || ent.caminho.length === 0 && ent.x === naMesa.x && ent.y === naMesa.y);
-      } else if (!vaiPraCopa && ent.assento !== naMesa && ent.lugar === "mesa") {
+      } else if (!vaiPraCopa && ent.lugar === "mesa" && (ent.assento?.x !== naMesa.x || ent.assento?.y !== naMesa.y)) {
         ent.assento = naMesa; ir(ent, [{ x: ent.x, y: 66 }, { x: naMesa.x, y: 66 }, naMesa], false);
       }
 
