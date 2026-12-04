@@ -378,7 +378,7 @@ function balao(ent) {
   else if (d.acao) txt = d.acao;
   if (!txt) return;
   const realce = foco === ent.id || mouse?.ent === ent;
-  const max = realce ? 60 : 24;
+  const max = realce ? 60 : 19;
   if (txt.length > max) txt = txt.slice(0, max - 1) + "…";
   ctx.font = `600 5px "Cascadia Mono", Consolas, monospace`;
   const w = Math.ceil(ctx.measureText(txt).width) + 6, h = 9;
