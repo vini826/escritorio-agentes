@@ -14,7 +14,7 @@ const arg = (nome, padrao) => {
   return i > -1 ? process.argv[i + 1] : padrao;
 };
 const PORTA = Number(arg("--porta", process.env.ESCRITORIO_PORTA || 3300));
-const PASTA = path.join(os.homedir(), ".claude", "projects");
+const PASTA = arg("--projetos", path.join(os.homedir(), ".claude", "projects"));
 const JANELA_H = Number(arg("--horas", 12)); // sessões mexidas nas últimas N horas
 const MIN = 60_000;
 const TRAVADO_MS = 5 * MIN; // sem sinal de vida enquanto trabalha
@@ -98,7 +98,8 @@ async function leSessoesApp() {
 }
 function abreNoClaude(id) {
   const url = "claude://code/continue?session=" + id;
-  const [cmd, args] = process.platform === "win32" ? ["explorer.exe", [url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  // No Windows, rundll32: o explorer.exe descarta o link quando é chamado por um processo escondido.
+  const [cmd, args] = process.platform === "win32" ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
   spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
 }
 
@@ -172,6 +173,39 @@ function descreveAcao(nome, inp = {}) {
 }
 const ESPERA_VOCE = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
+// "Pendente": o agente está parado esperando algo de fora terminar (render, comando longo, processo).
+const NAO_E_ESPERA = new Set(["Agent", "Task", ...ESPERA_VOCE]); // agente chamado = supervisionando
+const ESPERA_CONHECIDA = /jobs?_wait|job_status|get_run|get_generation|get_operation|wait_for|generate_|upscale|render|export|reframe|motion_control|^Monitor$|TaskOutput|^Workflow$/i;
+function descreveEspera(nome, inp = {}) {
+  const n = String(nome || "");
+  const mcp = n.startsWith("mcp__");
+  const srv = mcp ? n.split("__")[1] : "";
+  const ferr = mcp ? n.split("__").slice(2).join("_") : n;
+  const onde = /higgsfield/i.test(srv) || /jobs_wait|ads_studio|soul_|seedance/i.test(ferr) ? " no Higgsfield"
+    : /davinci/i.test(srv) ? " no DaVinci" : /blender/i.test(srv) ? " no Blender" : "";
+  if (/jobs?_wait|job_status|get_run|get_generation|get_operation|wait_for/i.test(ferr)) return "render" + onde;
+  if (/generate_video|video/i.test(ferr)) return "gerando vídeo" + onde;
+  if (/generate_image|image/i.test(ferr)) return "gerando imagem" + onde;
+  if (/generate_|upscale|render|export|reframe/i.test(ferr)) return "gerando" + onde;
+  if (n === "Monitor" || n === "TaskOutput") return "um processo terminar";
+  if (n === "Bash" || n === "PowerShell") return "comando: " + corta(inp.description || inp.command, 26);
+  if (n === "WebFetch" || n === "WebSearch") return "resposta da web";
+  if (n === "Workflow") return "o workflow";
+  return corta(ferr.replace(/_/g, " "), 26);
+}
+function pendencia(alvo, agora) {
+  let maisVelha = null;
+  for (const p of alvo.pendentes.values()) {
+    if (NAO_E_ESPERA.has(p.nome)) continue;
+    const limite = ESPERA_CONHECIDA.test(p.nome) ? 30_000 : 3 * MIN;
+    if (agora - p.ts > limite && (!maisVelha || p.ts < maisVelha.ts)) maisVelha = p;
+  }
+  if (maisVelha) return { texto: maisVelha.espera, desde: maisVelha.ts, ate: 0 };
+  if (!alvo.turno && alvo.acordaEm && agora < alvo.acordaEm + 2 * MIN)
+    return { texto: "volta sozinho (agendado)", desde: alvo.acordaDesde, ate: alvo.acordaEm };
+  return null;
+}
+
 function somaUso(alvo, msg) {
   if (!msg?.usage || !msg.model || msg.model === "<synthetic>") return;
   const id = msg.id || Math.random();
@@ -209,6 +243,7 @@ function processaLinha(o, alvo, ehGerente) {
     if (ehGerente && novoPedido) {
       alvo.turno = true;
       alvo.hookEsperando = null;
+      alvo.acordaEm = 0;
       const txt = blocos.find((b) => b.type === "text")?.text || "";
       if (!/^\s*</.test(txt) && !alvo.prompt) alvo.prompt = txt;
     }
@@ -217,7 +252,11 @@ function processaLinha(o, alvo, ehGerente) {
     somaUso(alvo, o.message);
     for (const b of o.message.content || []) {
       if (b.type === "tool_use") {
-        alvo.pendentes.set(b.id, { nome: b.name, ts });
+        alvo.pendentes.set(b.id, { nome: b.name, ts, espera: descreveEspera(b.name, b.input) });
+        if (b.name === "ScheduleWakeup" && !b.input?.stop) {
+          alvo.acordaEm = ts + (Number(b.input?.delaySeconds) || 0) * 1000;
+          alvo.acordaDesde = ts;
+        }
         const d = descreveAcao(b.name, b.input);
         if (d) { alvo.acao = d; alvo.acaoTs = ts; }
       } else if (b.type === "text" && b.text?.trim() && !ehGerente) {
@@ -368,21 +407,26 @@ function estado() {
   for (const s of sessoes.values()) {
     const equipe = (equipes.get(s.id) || []).map((a) => {
       let status = "trabalhando";
+      const pa = a.terminou ? null : pendencia(a, agora);
       if (a.terminou) status = "concluido";
+      else if (pa && agora - a.ultimo < 45 * MIN) status = "aguardando";
       else if (agora - a.ultimo > 45 * MIN) status = "sumiu";
       else if (agora - a.ultimo > TRAVADO_MS) status = "travado";
       return {
         id: a.id, tipo: a.tipo, descricao: a.descricao, modelo: a.modelo, status,
-        acao: a.acao, inicio: a.inicio, fim: a.fim, ultimo: a.ultimo,
+        acao: pa ? pa.texto : a.acao, desde: pa ? pa.desde : a.ultimo, inicio: a.inicio, fim: a.fim, ultimo: a.ultimo,
         tokens: a.tok.entrada + a.tok.saida + a.tok.cache, saida: a.tok.saida, custo: a.tok.custo,
         profundidade: a.profundidade || 1,
       };
     });
-    const ativos = equipe.filter((a) => a.status === "trabalhando" || a.status === "travado");
+    const ativos = equipe.filter((a) => a.status === "trabalhando" || a.status === "travado" || a.status === "aguardando");
     const pend = [...s.pendentes.values()];
+    const pg = pendencia(s, agora);
     let status;
     if (pend.some((p) => ESPERA_VOCE.has(p.nome)) || (s.hookEsperando && s.hookEsperando.ts >= s.ultimo - 1000))
       status = "esperando";
+    else if (s.turno && agora - s.ultimo < 20_000) status = "trabalhando";
+    else if (pg) status = "aguardando";
     else if (s.turno && agora - s.ultimo < TRAVADO_MS) status = "trabalhando";
     else if (s.turno && ativos.length) status = "supervisionando";
     else if (s.turno && agora - s.ultimo < 30 * MIN) status = "travado";
@@ -404,8 +448,9 @@ function estado() {
     const custoEquipe = equipe.reduce((t, a) => t + a.custo, 0);
     salas.get(r.chave).gerentes.push({
       id: s.id, nome: nomeGerente(s), modelo: s.modelo, status, liberado, app: doApp?.id || null,
-      acao: status === "esperando" && s.hookEsperando ? "✋ " + corta(s.hookEsperando.msg, 30) : s.acao,
-      desde: status === "ocioso" || status === "casa" ? s.fimTurno || s.ultimo : s.ultimo,
+      acao: status === "esperando" && s.hookEsperando ? "✋ " + corta(s.hookEsperando.msg, 30) : status === "aguardando" ? pg.texto : s.acao,
+      desde: status === "aguardando" ? pg.desde : status === "ocioso" || status === "casa" ? s.fimTurno || s.ultimo : s.ultimo,
+      ate: status === "aguardando" ? pg.ate : 0,
       inicio: s.inicio, ultimo: s.ultimo,
       tokens: s.tok.entrada + s.tok.saida + s.tok.cache, saida: s.tok.saida,
       custo: s.tok.custo, custoEquipe, equipe,

@@ -29,7 +29,7 @@ const COR_TIPO = {
 };
 const COR_STATUS = {
   trabalhando: "#3fb56b", supervisionando: "#4f8fe6", esperando: "#e5484d", travado: "#f0a030",
-  ocioso: "#a3a7b5", casa: "#6b6f7d", concluido: "#6c7a89", sumiu: "#555a66",
+  ocioso: "#a3a7b5", aguardando: "#b48cf0", casa: "#6b6f7d", concluido: "#6c7a89", sumiu: "#555a66",
 };
 const PISOS = [
   ["#b07a4a", "#a56f40", "#8c5c34"], ["#6f7f95", "#667589", "#55627a"], ["#5f8a6a", "#577f61", "#466a50"],
@@ -171,7 +171,7 @@ function aplicaEstado(e) {
         ents.set(g.id, ent);
       }
       ent.dados = g; ent.sala = s.chave; ent.mesa = mesa; ent.paleta = paletaGerente(g.id, g.status);
-      const vaiPraCopa = g.status === "ocioso" || semMesa;
+      const vaiPraCopa = g.status === "ocioso" || g.status === "aguardando" || semMesa;
       if (vaiPraCopa && ent.lugar !== "copa") {
         const idx = livreCopa(sl, g.id);
         const alvo = idx < ASSENTOS_COPA.length ? ASSENTOS_COPA[idx] : { x: 250 + (idx - 5) * 14, y: 178, tipo: "pe" };
@@ -187,7 +187,7 @@ function aplicaEstado(e) {
 
       for (const a of g.equipe) {
         let op = ents.get(a.id);
-        const ativo = a.status === "trabalhando" || a.status === "travado";
+        const ativo = a.status === "trabalhando" || a.status === "travado" || a.status === "aguardando";
         if (!op && !ativo) continue;
         vistas.add(a.id);
         const est = FUNCAO[a.tipo] || "obra";
@@ -399,12 +399,17 @@ function balao(ent) {
   else if (ent.saindo) txt = "👋 indo pra casa";
   else if (d.status === "esperando") { txt = Math.floor(t / 400) % 2 ? "❗ precisa de você" : "❗"; cor = "#ffd9da"; borda = "#a11"; }
   else if (d.status === "travado") { txt = "❓ sem sinal " + tempo(Date.now() - d.ultimo); cor = "#ffe8c2"; }
+  else if (d.status === "aguardando") {
+    const resta = d.ate ? Math.max(0, d.ate - Date.now()) : 0;
+    txt = "☕ pendente: " + (d.acao || "algo terminar") + (resta ? " · volta em " + tempo(resta + 59000) : " · " + tempo(Date.now() - d.desde));
+    cor = "#efe3ff"; borda = "#5b3b8c";
+  }
   else if (d.status === "ocioso") { const ms = Date.now() - d.desde; txt = ms > 15 * 60000 ? (Math.floor(t / 600) % 2 ? "💤 z z" : "💤 z") : "☕ " + tempo(ms); cor = "#eceff5"; }
   else if (d.status === "supervisionando") { const n = (d.equipe || []).filter((a) => a.status === "trabalhando").length; txt = `👀 ${n} na equipe`; cor = "#dbe8ff"; }
   else if (d.acao) txt = d.acao;
   if (!txt) return;
   const realce = foco === ent.id || mouse?.ent === ent;
-  const max = realce ? 60 : 19;
+  const max = realce ? 60 : d.status === "aguardando" ? 30 : 19;
   if (txt.length > max) txt = txt.slice(0, max - 1) + "…";
   ctx.font = `600 5px "Cascadia Mono", Consolas, monospace`;
   const w = Math.ceil(ctx.measureText(txt).width) + 6, h = 9;
@@ -493,6 +498,7 @@ function quadro(agora) {
         if (sentado) desenhaPessoa(ent, true);
         const cor = ent ? COR_TIPO[ent.dados?.tipo] : null;
         frenteMesaOperario(v, sentado && ent.dados?.status === "trabalhando", cor ? escurece(cor, 0.85) : null, ent ? curto(ent.dados?.tipo, 12) : "");
+        if (sentado && ent.dados?.status === "aguardando") { r(v.x + 2, v.y - 2, 4, 4, "#f4f1e8"); r(v.x + 2, v.y - 2, 4, 1, "#6b3f1f"); r(v.x + 6, v.y - 1, 1, 2, "#f4f1e8"); if (Math.floor(t / 500) % 2) r(v.x + 3, v.y - 5, 1, 2, "#ffffff90"); }
       });
     }
     // sofá da copa
@@ -503,7 +509,7 @@ function quadro(agora) {
     for (const e of daSala) if (e.lugar === "copa" && !andando(e) && e.assento?.tipo === "cadeira") {
       desenhaPessoa(e, true);
       r(e.assento.x - 6, e.assento.y - 2, 12, 5, "#5a6b8a");
-      if (e.dados?.status === "ocioso") { r(e.assento.x + (e.assento.x < 300 ? 8 : -12), e.assento.y - 12, 4, 4, "#f4f1e8"); r(e.assento.x + (e.assento.x < 300 ? 8 : -12), e.assento.y - 12, 4, 1, "#6b3f1f"); }
+      if (e.dados?.status === "ocioso" || e.dados?.status === "aguardando") { r(e.assento.x + (e.assento.x < 300 ? 8 : -12), e.assento.y - 12, 4, 4, "#f4f1e8"); r(e.assento.x + (e.assento.x < 300 ? 8 : -12), e.assento.y - 12, 4, 1, "#6b3f1f"); }
     }
     // xícaras no sofá
     for (const e of daSala) if (e.lugar === "copa" && !andando(e) && e.assento?.tipo === "sofa") { r(e.x + 5, e.y - 9, 3, 3, "#f4f1e8"); r(e.x + 5, e.y - 9, 3, 1, "#6b3f1f"); }
@@ -529,12 +535,12 @@ const NOME_MODELO = (m) => {
   return x ? x[1][0].toUpperCase() + x[1].slice(1) + " " + x[2] + (x[3] && x[3].length < 3 ? "." + x[3] : "") : m || "";
 };
 const dinheiro = (v) => "US$ " + (v < 10 ? v.toFixed(2) : v.toFixed(0));
-const ROTULO = { trabalhando: "trabalhando", supervisionando: "esperando a equipe", esperando: "esperando você", travado: "sem sinal", ocioso: "ocioso", casa: "em casa", concluido: "concluído", sumiu: "sumiu" };
+const ROTULO = { trabalhando: "trabalhando", supervisionando: "esperando a equipe", esperando: "esperando você", travado: "sem sinal", ocioso: "ocioso", aguardando: "pendente", casa: "em casa", concluido: "concluído", sumiu: "sumiu" };
 
 function painel() {
   const el = document.getElementById("ponto");
   const agora = Date.now();
-  let n = { trab: 0, esp: 0, trav: 0, oc: 0, op: 0 }, custo = 0;
+  let n = { trab: 0, esp: 0, trav: 0, oc: 0, op: 0, pend: 0 }, custo = 0;
   let html = "";
   const casa = [];
   for (const s of dados.salas) {
@@ -546,29 +552,31 @@ function painel() {
       if (g.status === "esperando") n.esp++;
       if (g.status === "travado") n.trav++;
       if (g.status === "ocioso") n.oc++;
+      if (g.status === "aguardando") n.pend++;
       for (const a of g.equipe) {
         if (a.status === "trabalhando") { n.trab++; n.op++; }
+        if (a.status === "aguardando") { n.pend++; n.op++; }
         if (a.status === "travado") { n.trav++; n.op++; }
       }
     }
     if (!presentes.length) continue;
     html += `<div class="sala"><div class="cab"><b>${esc(s.nome)}</b><small title="${esc(s.caminho || "")}">${presentes.length} gerente${presentes.length > 1 ? "s" : ""}</small></div>`;
     for (const g of presentes) {
-      const quando = g.status === "ocioso" ? "há " + tempo(agora - g.desde) : g.status === "travado" ? "sem sinal há " + tempo(agora - g.ultimo) : "";
+      const quando = g.status === "aguardando" ? "há " + tempo(agora - g.desde) : g.status === "ocioso" ? "há " + tempo(agora - g.desde) : g.status === "travado" ? "sem sinal há " + tempo(agora - g.ultimo) : "";
       html += `<div class="pessoa${foco === g.id ? " foco" : ""}" data-id="${g.id}">
         <span class="bola st-${g.status}"></span>
         <span class="nome" title="${esc(g.nome)}">${esc(g.nome)}</span>
         <span class="val">${dinheiro(g.custo + g.custoEquipe)} <button class="acao" data-acao="abrir" data-app="${g.app || ""}" title="Abrir esta sessão no Claude">↗</button><button class="acao" data-acao="casa" data-id="${g.id}" title="Liberar pra casa. Volta sozinho se você mexer nessa sessão de novo.">🏠</button></span>
         <span class="meta">${ROTULO[g.status]}${quando ? " " + quando : ""} · ${NOME_MODELO(g.modelo)}${g.acao && g.status !== "ocioso" ? " · " + esc(g.acao) : ""}</span>
       </div>`;
-      const ativos = g.equipe.filter((a) => a.status === "trabalhando" || a.status === "travado");
+      const ativos = g.equipe.filter((a) => a.status === "trabalhando" || a.status === "travado" || a.status === "aguardando");
       const feitos = g.equipe.filter((a) => a.status === "concluido").sort((a, b) => b.fim - a.fim);
       for (const a of ativos) {
         html += `<div class="pessoa operario${foco === a.id ? " foco" : ""}" data-id="${a.id}">
           <span class="bola st-${a.status}"></span>
           <span class="nome" title="${esc(a.descricao)}"><span class="tag" style="background:${COR_TIPO[a.tipo] || "#ccc"}">${esc(a.tipo)}</span>${esc(a.descricao)}</span>
           <span class="val">${dinheiro(a.custo)}</span>
-          <span class="meta">${a.status === "travado" ? "sem sinal há " + tempo(agora - a.ultimo) : tempo(agora - a.inicio) + " trabalhando"} · ${NOME_MODELO(a.modelo)} · ${esc(a.acao || "")}</span>
+          <span class="meta">${a.status === "aguardando" ? "pendente há " + tempo(agora - a.desde) : a.status === "travado" ? "sem sinal há " + tempo(agora - a.ultimo) : tempo(agora - a.inicio) + " trabalhando"} · ${NOME_MODELO(a.modelo)} · ${esc(a.acao || "")}</span>
         </div>`;
       }
       if (feitos.length) {
@@ -593,6 +601,7 @@ function painel() {
   document.getElementById("n-esp").textContent = n.esp;
   document.getElementById("n-trav").textContent = n.trav;
   document.getElementById("n-oc").textContent = n.oc;
+  document.getElementById("n-pend").textContent = n.pend;
   document.getElementById("n-op").textContent = n.op;
   document.getElementById("chip-esp").classList.toggle("alerta", n.esp > 0);
   document.getElementById("custo").textContent = dinheiro(custo);

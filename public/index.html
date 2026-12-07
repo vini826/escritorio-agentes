@@ -47,7 +47,7 @@
   details.concl div { padding: 2px 0 2px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .st-trabalhando { background: var(--trabalhando); } .st-supervisionando { background: var(--supervisionando); }
   .st-esperando { background: var(--esperando); animation: pisca 1s steps(2) infinite; } .st-travado { background: var(--travado); }
-  .st-ocioso { background: var(--ocioso); } .st-casa { background: var(--casa); } .st-concluido { background: var(--concluido); } .st-sumiu { background: var(--sumiu); }
+  .st-ocioso { background: var(--ocioso); } .st-aguardando { background: #b48cf0; } .st-casa { background: var(--casa); } .st-concluido { background: var(--concluido); } .st-sumiu { background: var(--sumiu); }
   @keyframes pisca { 50% { opacity: .35; } }
   #avisos { position: fixed; right: 356px; top: 52px; display: flex; flex-direction: column; gap: 6px; z-index: 5; pointer-events: none; }
   .aviso { font: 12.5px var(--mono); background: #101218; border: 2px solid #000; box-shadow: 3px 3px 0 #000; padding: 8px 10px; max-width: 360px; animation: entra .2s steps(3); }
@@ -70,6 +70,7 @@
   <span class="chip"><b id="n-trab">0</b> trabalhando</span>
   <span class="chip" id="chip-esp"><b id="n-esp">0</b> esperando você</span>
   <span class="chip"><b id="n-trav">0</b> travados</span>
+  <span class="chip"><b id="n-pend">0</b> pendentes</span>
   <span class="chip"><b id="n-oc">0</b> ociosos</span>
   <span class="chip"><b id="n-op">0</b> operários na obra</span>
   <span class="chip custo" title="Preço de API equivalente. No plano Max não é cobrado assim.">≈ <b id="custo">US$ 0</b> nas últimas <span id="janela">12</span> h</span>
@@ -87,6 +88,7 @@
       <div><span class="q st-supervisionando"></span>gerente esperando a equipe</div>
       <div><span class="q st-esperando"></span>esperando você (permissão ou pergunta)</div>
       <div><span class="q st-travado"></span>sem sinal há mais de 5 min</div>
+      <div><span class="q st-aguardando"></span>pendente: esperando algo terminar (render, comando longo), toma café</div>
       <div><span class="q st-ocioso"></span>ocioso (na copa)</div>
       <div><span class="q st-casa"></span>foi pra casa (ocioso há mais de 3 h)</div>
       <div>Gerente = sessão principal · Operário = subagente</div>
