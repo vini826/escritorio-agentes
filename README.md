@@ -43,9 +43,21 @@ node server.mjs --porta 3300 --horas 12
 - No app do Claude, use a configuração `escritorio` do `.claude/launch.json` do NewManager (painel do navegador).
 - `--horas` define a janela de sessões mostradas (padrão: 12).
 
+## Usar em outro PC
+
+```powershell
+git clone https://github.com/vini826/escritorio-agentes.git
+cd escritorio-agentes
+node instalar.mjs
+node server.mjs --porta 3300
+```
+
+Depois, abra http://localhost:3300. Precisa só do Node; não há dependências para instalar.
+
 ## Hook
 
-- Está em `~/.claude/settings.json`, nos eventos `Notification`, `PermissionRequest`, `UserPromptSubmit` e `Stop`.
-- O backup de antes está em `settings.json.escritorio.backup`.
-- Para tirar, apague as entradas que apontam para `escritorio-agentes/hook.mjs`.
+- `node instalar.mjs` liga o hook no `~/.claude/settings.json` do PC, nos eventos `Notification`, `PermissionRequest`, `UserPromptSubmit` e `Stop`. O caminho usado é o da pasta clonada.
+- Antes de mexer, faz backup em `settings.json.escritorio.backup`.
+- `node instalar.mjs --remover` tira só as entradas do escritório.
 - Os hooks só valem para sessões abertas depois de serem registrados.
+- Sem o hook, o escritório funciona quase todo: só o aviso de "esperando você" demora mais a aparecer.
