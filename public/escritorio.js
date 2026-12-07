@@ -13,10 +13,32 @@ const ESTACOES = {
   pesquisa: { nome: "PESQUISA", cols: [180], corredor: [170], rotuloX: 196 },
 };
 const COPA_X = 232;
-const ASSENTOS_COPA = [
-  { x: 254, y: 84, tipo: "sofa" }, { x: 272, y: 84, tipo: "sofa" }, { x: 290, y: 84, tipo: "sofa" },
-  { x: 284, y: 136, tipo: "cadeira" }, { x: 318, y: 136, tipo: "cadeira" },
-];
+const DIVISA_Y = 118; // copa (em cima, quem está pendente) x descanso (embaixo, quem está ocioso)
+const MESAS_COPA = [{ x: 259, y: 88 }, { x: 309, y: 88 }];
+const ASSENTOS = {
+  copa: [
+    { x: 247, y: 90, tipo: "cadeira" }, { x: 271, y: 90, tipo: "cadeira" }, { x: 297, y: 90, tipo: "cadeira" }, { x: 321, y: 90, tipo: "cadeira" },
+    { x: 252, y: 64, tipo: "balcao" }, { x: 270, y: 64, tipo: "balcao" }, { x: 288, y: 64, tipo: "balcao" },
+  ],
+  descanso: [
+    { x: 256, y: 168, tipo: "sofa" }, { x: 274, y: 168, tipo: "sofa" }, { x: 292, y: 168, tipo: "sofa" }, { x: 320, y: 160, tipo: "poltrona" },
+  ],
+};
+function assentoExtra(area, i) {
+  return area === "copa" ? { x: 250 + (i % 6) * 14, y: 112, tipo: "pe" } : { x: 250 + (i % 6) * 14, y: 200, tipo: "pe" };
+}
+const FRASES = {
+  copa: [
+    "e esse render, hein?", "o Higgsfield tá com fila hoje", "já já sai", "café tá bom hoje", "mais um cafezinho?",
+    "quem fez esse café?", "e a sua tarefa, como tá?", "bora que o prazo aperta", "isso vai ficar bonito",
+    "me passa o açúcar?", "fila de render é a fila do banco", "tô só esperando terminar", "viu o placar de custos?",
+    "segunda-feira, né…", "daqui a pouco eu volto pra mesa",
+  ],
+  descanso: [
+    "terminei minha parte", "esperando o Vinícius responder…", "alguém tem tarefa pra mim?", "que dia, hein",
+    "vou tirar um cochilo", "pronto, entreguei", "bora um café?", "o Vinícius já viu?", "sofá bom esse",
+  ],
+};
 const FUNCAO = {
   builder: "obra", designer: "obra", executor: "obra", "general-purpose": "obra", claude: "obra", fork: "obra",
   revisor: "qualidade", verificador: "qualidade",
@@ -133,7 +155,7 @@ let mouse = null;
 function sala(chave) {
   let s = salas.get(chave);
   if (!s) {
-    s = { chave, idx: salas.size, vagas: { obra: [], qualidade: [], pesquisa: [] }, copa: [], mesas: [] };
+    s = { chave, idx: salas.size, vagas: { obra: [], qualidade: [], pesquisa: [] }, copa: [], descanso: [], mesas: [] };
     salas.set(chave, s);
   }
   return s;
@@ -174,14 +196,17 @@ function aplicaEstado(e) {
         ents.set(g.id, ent);
       }
       ent.dados = g; ent.sala = s.chave; ent.mesa = mesa; ent.paleta = paletaGerente(g.id, g.status);
-      const vaiPraCopa = g.status === "ocioso" || g.status === "aguardando" || semMesa;
-      if (vaiPraCopa && ent.lugar !== "copa") {
-        const idx = livreCopa(sl, g.id);
-        const alvo = idx < ASSENTOS_COPA.length ? ASSENTOS_COPA[idx] : { x: 250 + (idx - 5) * 14, y: 178, tipo: "pe" };
-        ent.lugar = "copa"; ent.assento = alvo;
-        ir(ent, [{ x: ent.x, y: 66 }, { x: COPA_X - 4, y: 66 }, { x: COPA_X - 4, y: alvo.y - 8 }, { x: alvo.x, y: alvo.y - 8 }, { x: alvo.x, y: alvo.y }], primeiro);
+      const destino = g.status === "aguardando" ? "copa" : g.status === "ocioso" || semMesa ? "descanso" : "mesa";
+      const vaiPraCopa = destino !== "mesa";
+      if (vaiPraCopa && ent.lugar !== destino) {
+        const daMesa = !ent.lugar || ent.lugar === "mesa";
+        soltaArea(sl, g.id);
+        const alvo = pegaArea(sl, destino, g.id);
+        ent.lugar = destino; ent.assento = alvo;
+        const inicio = daMesa ? [{ x: ent.x, y: 66 }, { x: COPA_X - 4, y: 66 }] : [{ x: COPA_X - 4, y: ent.y }];
+        ir(ent, [...inicio, { x: COPA_X - 4, y: alvo.y - 8 }, { x: alvo.x, y: alvo.y - 8 }, { x: alvo.x, y: alvo.y }], primeiro);
       } else if (!vaiPraCopa && ent.lugar !== "mesa") {
-        sl.copa = sl.copa.filter((x) => x !== g.id);
+        soltaArea(sl, g.id);
         ent.lugar = "mesa"; ent.assento = naMesa;
         ir(ent, [{ x: COPA_X - 4, y: ent.y }, { x: COPA_X - 4, y: 66 }, { x: naMesa.x, y: 66 }, naMesa], primeiro || ent.caminho.length === 0 && ent.x === naMesa.x && ent.y === naMesa.y);
       } else if (!vaiPraCopa && ent.lugar === "mesa" && (ent.assento?.x !== naMesa.x || ent.assento?.y !== naMesa.y)) {
@@ -198,7 +223,7 @@ function aplicaEstado(e) {
           const vaga = pegaVaga(sl, est, a.id);
           op = { id: a.id, tipo: "operario", sala: s.chave, estacao: est, vaga, paleta: paletaOperario(a.id, a.tipo), caminho: [] };
           const alvo = vaga ? { x: vaga.x + 12, y: vaga.y + 4 } : { x: ESTACOES[est].rotuloX + (hash(a.id) % 5) * 10 - 20, y: 182 };
-          op.assento = alvo; op.lugar = vaga ? "mesa" : "pe";
+          op.assento = alvo; op.base = alvo; op.lugar = vaga ? "mesa" : "pe";
           if (primeiro) { op.x = alvo.x; op.y = alvo.y; }
           else {
             op.x = PORTA.x; op.y = PORTA.y;
@@ -211,9 +236,27 @@ function aplicaEstado(e) {
         if (!ativo && !op.saindo) {
           op.saindo = true;
           soltaVaga(sl, op);
-          const cx = op.vaga ? op.vaga.corredor : op.x;
-          ir(op, [{ x: op.x, y: op.y - 10 }, { x: cx, y: op.y - 10 }, { x: cx, y: CORREDOR_Y }, PORTA], false);
+          if (op.lugar === "copa") {
+            soltaArea(sl, op.id);
+            ir(op, [{ x: COPA_X - 4, y: op.y }, { x: COPA_X - 4, y: CORREDOR_Y }, PORTA], false);
+          } else {
+            const cx = op.vaga ? op.vaga.corredor : op.x;
+            ir(op, [{ x: op.x, y: op.y - 10 }, { x: cx, y: op.y - 10 }, { x: cx, y: CORREDOR_Y }, PORTA], false);
+          }
           op.lugar = "saindo";
+        } else if (!op.saindo) {
+          const cx = op.vaga ? op.vaga.corredor : op.base.x;
+          if (a.status === "aguardando" && op.lugar !== "copa") {
+            const alvo = pegaArea(sl, "copa", op.id);
+            const inicio = op.lugar === "mesa" ? [{ x: op.x, y: op.y - 10 }, { x: cx, y: op.y - 10 }, { x: cx, y: 66 }] : [{ x: op.x, y: 66 }];
+            op.lugar = "copa"; op.assento = alvo;
+            ir(op, [...inicio, { x: COPA_X - 4, y: 66 }, { x: COPA_X - 4, y: alvo.y - 8 }, { x: alvo.x, y: alvo.y - 8 }, alvo], primeiro);
+          } else if (a.status !== "aguardando" && op.lugar === "copa") {
+            soltaArea(sl, op.id);
+            const b = op.base;
+            op.lugar = op.vaga ? "mesa" : "pe"; op.assento = b;
+            ir(op, [{ x: COPA_X - 4, y: op.y }, { x: COPA_X - 4, y: 66 }, { x: cx, y: 66 }, { x: cx, y: b.y - 10 }, { x: b.x, y: b.y - 10 }, b], false);
+          }
         }
       }
     });
@@ -223,7 +266,7 @@ function aplicaEstado(e) {
     if (vistas.has(id) || ent.saindo) continue;
     if (ent.tipo === "gerente" && salas.has(ent.sala) && !primeiro) {
       ent.saindo = true; ent.lugar = "saindo";
-      const sl = salas.get(ent.sala); sl.copa = sl.copa.filter((x) => x !== id);
+      const sl = salas.get(ent.sala); soltaArea(sl, id);
       ir(ent, [{ x: ent.x, y: 66 }, { x: 8, y: 66 }, { x: 8, y: CORREDOR_Y }, PORTA], false);
     } else if (ent.tipo === "operario" && salas.has(ent.sala) && !primeiro) {
       ent.saindo = true; ent.lugar = "saindo";
@@ -249,10 +292,14 @@ function fechaSalaVazia(chave) {
   medidas();
 }
 
-function livreCopa(sl, id) {
-  let i = sl.copa.indexOf(id);
-  if (i < 0) { i = sl.copa.indexOf(null); if (i < 0) i = sl.copa.length; sl.copa[i] = id; }
-  return i;
+function pegaArea(sl, area, id) {
+  const lista = sl[area];
+  let i = lista.indexOf(id);
+  if (i < 0) { i = lista.indexOf(null); if (i < 0) i = lista.length; lista[i] = id; }
+  return i < ASSENTOS[area].length ? ASSENTOS[area][i] : assentoExtra(area, i);
+}
+function soltaArea(sl, id) {
+  for (const area of ["copa", "descanso"]) sl[area] = sl[area].map((x) => (x === id ? null : x));
 }
 function pegaVaga(sl, est, id) {
   const todas = vagasEstacao(est);
@@ -341,14 +388,24 @@ function desenhaSala(sl) {
     texto(e.nome, e.rotuloX, 69, 6, "#ffffffb0", "center", "800");
     r(e.rotuloX - 20, 77, 40, 1, "#ffffff40");
   }
-  texto("COPA", COPA_X + 50, 198, 6, "#9c8f73", "center", "800");
-  // copa: balcão, café, filtro, planta, mesa
-  r(286, 28, 46, 16, "#8a6a48"); r(286, 28, 46, 3, "#a5845f"); r(298, 18, 12, 13, "#2c2c34"); r(300, 20, 8, 5, "#5ee08a");
-  r(316, 22, 8, 9, "#c9c9d1"); r(317, 23, 6, 3, "#7fc8ff");
-  r(238, 34, 10, 10, "#7a4b2a"); r(236, 22, 14, 14, "#3f9a4f"); r(239, 19, 8, 6, "#55b865");
-  r(326, 50, 6, 18, "#d7e8f2"); r(326, 50, 6, 6, "#8fc8ec");
-  // mesa redonda
-  r(294, 124, 20, 12, "#8a6a48"); r(296, 122, 16, 2, "#a5845f"); r(302, 136, 4, 8, "#5a3d22");
+  // ---- COPA (em cima): balcão com cafeteira, micro-ondas, xícaras e geladeira
+  r(238, 28, 82, 18, "#7a5a3c"); r(238, 28, 82, 4, "#c9b48f"); r(238, 45, 82, 2, "#4e3826");
+  for (let x = 242; x < 318; x += 14) r(x, 34, 1, 10, "#5f452e"); // portas do armário
+  r(244, 17, 16, 12, "#e4e4ea"); r(246, 19, 9, 7, "#2a2e38"); r(256, 20, 2, 6, "#9aa0ad"); // micro-ondas
+  r(274, 15, 12, 14, "#2c2c34"); r(276, 17, 8, 4, "#5ee08a"); r(278, 23, 4, 4, "#111"); // cafeteira
+  if (Math.floor(t / 700) % 2) r(279, 12, 1, 3, "#ffffff80"); else r(281, 11, 1, 3, "#ffffff80");
+  r(292, 25, 3, 4, "#f4f1e8"); r(297, 25, 3, 4, "#e9609b"); r(302, 25, 3, 4, "#4f8fe6"); // xícaras
+  r(308, 22, 9, 7, "#f2b632"); r(309, 21, 3, 2, "#3f9a4f"); // fruteira
+  r(320, 12, 13, 34, "#dfe6ec"); r(320, 26, 13, 1, "#9aa6b2"); r(330, 16, 1, 6, "#9aa6b2"); r(330, 30, 1, 8, "#9aa6b2"); // geladeira
+  texto("COPA", COPA_X + 52, 106, 6, "#9c8f73", "center", "800");
+  // divisória baixa entre a copa e o descanso
+  r(COPA_X, DIVISA_Y, SALA_W - COPA_X - 3, 4, "#8a7a5c"); r(COPA_X, DIVISA_Y, SALA_W - COPA_X - 3, 1, "#b5a47f");
+  // ---- DESCANSO (embaixo): tapete, planta, abajur
+  r(240, 136, 90, 64, "#5c6f8f"); r(242, 138, 86, 60, "#6c80a2");
+  for (let x = 246; x < 326; x += 8) r(x, 196, 4, 2, "#5c6f8f"); // franja
+  r(240, 128, 10, 10, "#7a4b2a"); r(238, 116 + 6, 14, 10, "#3f9a4f"); r(241, 119 + 6, 8, 5, "#55b865"); // planta
+  r(326, 126, 2, 20, "#3a3a44"); r(321, 122, 12, 6, "#f2dd9a"); // abajur
+  texto("DESCANSO", COPA_X + 52, 202, 6, "#c7d0e0", "center", "800");
 }
 
 function frenteMesaGerente(m, ligado, nome) {
@@ -394,25 +451,47 @@ function desenhaPessoa(ent, sentado) {
   ent.caixa = { x, y, w: 12, h: 17 };
 }
 
+function xicara(e, lado, sentado) {
+  const x = Math.round(e.x) + (lado > 0 ? 4 : -7), y = Math.round(e.y) - (sentado ? 9 : 8);
+  r(x, y, 3, 3, "#f4f1e8"); r(x, y, 3, 1, "#6b3f1f"); r(x + (lado > 0 ? 3 : -1), y + 1, 1, 1, "#f4f1e8");
+  if (Math.floor((t + hash(e.id)) / 600) % 2) r(x + 1, y - 3, 1, 2, "#ffffff90");
+}
+// Quem está na copa (ou no descanso) com mais gente conversa: um fala de cada vez.
+function conversa(e) {
+  if ((e.lugar !== "copa" && e.lugar !== "descanso") || andando(e)) return null;
+  const roda = [...ents.values()].filter((o) => o.sala === e.sala && o.lugar === e.lugar && !andando(o) && !o.saindo).sort((a, b) => (a.id < b.id ? -1 : 1));
+  if (roda.length < 2) return null;
+  const vez = Math.floor(t / 3800);
+  const fala = roda[vez % roda.length] === e;
+  if (!fala) return { calado: true };
+  const lista = FRASES[e.lugar];
+  let frase = lista[hash(e.id + ":" + vez) % lista.length];
+  if (e.lugar === "copa" && e.dados?.acao && hash("x" + vez) % 3 === 0) frase = "tô esperando " + e.dados.acao.replace(/^comando: /, "o comando ");
+  return { frase };
+}
+
 function balao(ent) {
   const d = ent.dados; if (!d) return;
-  const x = Math.round(ent.x), topo = Math.round((ent.lugar === "mesa" || ent.lugar === "copa") && !andando(ent) ? ent.y - 20 : ent.y - 19);
+  const x = Math.round(ent.x), topo = Math.round(["mesa", "copa", "descanso"].includes(ent.lugar) && !andando(ent) ? ent.y - 20 : ent.y - 19);
   let txt = "", cor = "#fff", borda = "#000";
+  const conv = !ent.saindo && !(foco === ent.id || mouse?.ent === ent) ? conversa(ent) : null;
+  if (conv?.calado) return;
   if (ent.saindo && ent.tipo === "operario") { txt = "✓ pronto"; cor = "#dff7e6"; }
   else if (ent.saindo) txt = "👋 indo pra casa";
   else if (d.status === "esperando") { txt = Math.floor(t / 400) % 2 ? "❗ precisa de você" : "❗"; cor = "#ffd9da"; borda = "#a11"; }
   else if (d.status === "travado") { txt = "❓ sem sinal " + tempo(Date.now() - d.ultimo); cor = "#ffe8c2"; }
+  else if (conv?.frase) { txt = "💬 " + conv.frase; cor = "#ffffff"; borda = "#333"; }
   else if (d.status === "aguardando") {
     const resta = d.ate ? Math.max(0, d.ate - Date.now()) : 0;
     txt = "☕ pendente: " + (d.acao || "algo terminar") + (resta ? " · volta em " + tempo(resta + 59000) : " · " + tempo(Date.now() - d.desde));
     cor = "#efe3ff"; borda = "#5b3b8c";
   }
-  else if (d.status === "ocioso") { const ms = Date.now() - d.desde; txt = ms > 15 * 60000 ? (Math.floor(t / 600) % 2 ? "💤 z z" : "💤 z") : "☕ " + tempo(ms); cor = "#eceff5"; }
+  else if (d.status === "ocioso") { const ms = Date.now() - d.desde; txt = ms > 15 * 60000 ? (Math.floor(t / 600) % 2 ? "💤 z z" : "💤 z") : "✓ livre · " + tempo(ms); cor = "#eceff5"; }
   else if (d.status === "supervisionando") { const n = (d.equipe || []).filter((a) => a.status === "trabalhando").length; txt = `👀 ${n} na equipe`; cor = "#dbe8ff"; }
   else if (d.acao) txt = d.acao;
   if (!txt) return;
   const realce = foco === ent.id || mouse?.ent === ent;
-  const max = realce ? 60 : d.status === "aguardando" ? 30 : 19;
+  const max = realce ? 60 : conv?.frase ? 34 : d.status === "aguardando" ? 30 : 19;
   if (txt.length > max) txt = txt.slice(0, max - 1) + "…";
   ctx.font = `600 5px "Cascadia Mono", Consolas, monospace`;
   const w = Math.ceil(ctx.measureText(txt).width) + 6, h = 9;
@@ -427,6 +506,7 @@ function balao(ent) {
 function plaquinha(ent) {
   const d = ent.dados; if (!d) return;
   if (ent.tipo === "gerente" && ent.lugar === "mesa" && !andando(ent)) return; // a mesa já diz
+  if ((ent.lugar === "copa" || ent.lugar === "descanso") && !andando(ent) && foco !== ent.id && mouse?.ent !== ent) return; // muito perto: nome só no mouse
   const nome = ent.tipo === "gerente" ? curto(d.nome, 16) : d.tipo;
   ctx.font = `700 4.2px "Cascadia Mono", Consolas, monospace`;
   const w = Math.ceil(ctx.measureText(nome).width) + 4;
@@ -504,21 +584,25 @@ function quadro(agora) {
         if (sentado && ent.dados?.status === "aguardando") { r(v.x + 2, v.y - 2, 4, 4, "#f4f1e8"); r(v.x + 2, v.y - 2, 4, 1, "#6b3f1f"); r(v.x + 6, v.y - 1, 1, 2, "#f4f1e8"); if (Math.floor(t / 500) % 2) r(v.x + 3, v.y - 5, 1, 2, "#ffffff90"); }
       });
     }
-    // sofá da copa
-    r(244, 68, 58, 10, "#a8423c"); r(244, 68, 58, 3, "#c4544c");
-    for (const e of daSala) if (e.lugar === "copa" && !andando(e) && e.assento?.tipo === "sofa") desenhaPessoa(e, true);
-    r(244, 78, 58, 8, "#c4544c"); r(240, 70, 6, 18, "#8e3530"); r(300, 70, 6, 18, "#8e3530"); r(244, 85, 58, 2, "#6e2824");
-    // cadeiras da mesa
-    for (const e of daSala) if (e.lugar === "copa" && !andando(e) && e.assento?.tipo === "cadeira") {
-      desenhaPessoa(e, true);
-      r(e.assento.x - 6, e.assento.y - 2, 12, 5, "#5a6b8a");
-      if (e.dados?.status === "ocioso" || e.dados?.status === "aguardando") { r(e.assento.x + (e.assento.x < 300 ? 8 : -12), e.assento.y - 12, 4, 4, "#f4f1e8"); r(e.assento.x + (e.assento.x < 300 ? 8 : -12), e.assento.y - 12, 4, 1, "#6b3f1f"); }
+    const parado = (e, area, tipo) => e.lugar === area && !andando(e) && e.assento?.tipo === tipo;
+    // copa: cadeiras (encosto), quem está sentado, assento da cadeira por cima das pernas, mesinha
+    for (const a of ASSENTOS.copa) if (a.tipo === "cadeira") { r(a.x - 5, a.y - 14, 10, 6, "#4a5a78"); r(a.x - 5, a.y - 14, 10, 1, "#6a7c9c"); }
+    for (const e of daSala) if (parado(e, "copa", "cadeira")) { desenhaPessoa(e, true); xicara(e, e.assento.x < 260 || (e.assento.x > 290 && e.assento.x < 310) ? 1 : -1, true); }
+    for (const a of ASSENTOS.copa) if (a.tipo === "cadeira") { r(a.x - 6, a.y - 3, 12, 4, "#5a6b8a"); r(a.x - 5, a.y + 1, 1, 4, "#333a48"); r(a.x + 4, a.y + 1, 1, 4, "#333a48"); }
+    for (const m of MESAS_COPA) {
+      r(m.x - 6, m.y - 8, 12, 4, "#8a6a48"); r(m.x - 5, m.y - 9, 10, 1, "#a5845f"); r(m.x - 1, m.y - 4, 2, 7, "#5a3d22"); r(m.x - 4, m.y + 2, 8, 1, "#5a3d22");
+      r(m.x - 3, m.y - 11, 2, 2, "#f4f1e8"); r(m.x + 1, m.y - 11, 3, 2, "#e8d9a8"); // xícara e biscoito
     }
-    // xícaras no sofá
-    for (const e of daSala) if (e.lugar === "copa" && !andando(e) && e.assento?.tipo === "sofa") { r(e.x + 5, e.y - 9, 3, 3, "#f4f1e8"); r(e.x + 5, e.y - 9, 3, 1, "#6b3f1f"); }
-    // em pé / andando
-    const soltos = daSala.filter((e) => !(sentadoNaMesa(e)) && !(e.lugar === "copa" && !andando(e) && e.assento?.tipo !== "pe")).sort((a, b) => a.y - b.y);
-    for (const e of soltos) desenhaPessoa(e, false);
+    // descanso: sofá e poltrona
+    r(244, 150, 58, 10, "#a8423c"); r(244, 150, 58, 3, "#c4544c");
+    r(312, 144, 16, 10, "#3f7a6a"); r(312, 144, 16, 3, "#55a08c");
+    for (const e of daSala) if (parado(e, "descanso", "sofa") || parado(e, "descanso", "poltrona")) { desenhaPessoa(e, true); if (e.dados?.status !== "ocioso" || Date.now() - e.dados.desde < 15 * 60000) xicara(e, 1, true); }
+    r(244, 160, 58, 8, "#c4544c"); r(240, 152, 6, 18, "#8e3530"); r(300, 152, 6, 18, "#8e3530"); r(244, 167, 58, 2, "#6e2824");
+    r(312, 154, 16, 7, "#55a08c"); r(309, 146, 4, 16, "#2f5f52"); r(327, 146, 4, 16, "#2f5f52");
+    // em pé / andando (balcão da copa também: em pé, de xícara na mão)
+    const sentadoFora = (e) => (e.lugar === "copa" || e.lugar === "descanso") && !andando(e) && e.assento && ["cadeira", "sofa", "poltrona"].includes(e.assento.tipo);
+    const soltos = daSala.filter((e) => !sentadoNaMesa(e) && !sentadoFora(e)).sort((a, b) => a.y - b.y);
+    for (const e of soltos) { desenhaPessoa(e, false); if ((e.lugar === "copa" || e.lugar === "descanso") && !andando(e)) xicara(e, 1, false); }
     // camada de cima: balões, nomes, marcação de foco
     for (const e of daSala) {
       plaquinha(e);

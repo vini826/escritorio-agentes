@@ -214,6 +214,8 @@ function pendencia(alvo, agora) {
     if (agora - p.ts > limite && (!maisVelha || p.ts < maisVelha.ts)) maisVelha = p;
   }
   if (maisVelha) return { texto: maisVelha.espera, desde: maisVelha.ts, ate: 0 };
+  if (alvo.turno === false && alvo.fundo && agora - alvo.fundo.desde < 60 * MIN)
+    return { texto: alvo.fundo.texto, desde: alvo.fundo.desde, ate: 0 };
   if (!alvo.turno && alvo.acordaEm && agora < alvo.acordaEm + 2 * MIN)
     return { texto: "volta sozinho (agendado)", desde: alvo.acordaDesde, ate: alvo.acordaEm };
   return null;
@@ -250,7 +252,15 @@ function processaLinha(o, alvo, ehGerente) {
     const blocos = Array.isArray(c) ? c : [{ type: "text", text: String(c ?? "") }];
     let novoPedido = false;
     for (const b of blocos) {
-      if (b.type === "tool_result") alvo.pendentes.delete(b.tool_use_id);
+      if (b.type === "tool_result") {
+        // Algo ficou rodando depois da resposta? (comando em segundo plano, vídeo na fila do Higgsfield...)
+        const p = alvo.pendentes.get(b.tool_use_id);
+        const txt = typeof b.content === "string" ? b.content : JSON.stringify(b.content || "");
+        if (/running in background with ID/i.test(txt)) { if (!alvo.fundo?.render) alvo.fundo = { texto: p?.espera || "tarefa em segundo plano", desde: ts }; }
+        else if (p && /generate_|upscale|render|export/i.test(p.nome) && /status\W{1,6}(pending|queued|in_progress|processing|running)/i.test(txt))
+          alvo.fundo = { texto: p.espera, desde: ts, render: true };
+        alvo.pendentes.delete(b.tool_use_id);
+      }
       else if (b.type === "text" && b.text) novoPedido = true;
     }
     if (ehGerente && novoPedido) {
@@ -258,6 +268,7 @@ function processaLinha(o, alvo, ehGerente) {
       alvo.hookEsperando = null;
       alvo.acordaEm = 0;
       alvo.esperaDesde = 0;
+      alvo.fundo = null; // chegou mensagem nova (sua ou o aviso de que a tarefa terminou)
       const txt = blocos.find((b) => b.type === "text")?.text || "";
       if (!/^\s*</.test(txt) && !alvo.prompt) alvo.prompt = txt;
     }
@@ -384,12 +395,47 @@ async function varreOperarios(dirSessao, sessaoId, limite) {
 function nomeGerente(s) {
   return corta(sessoesApp.get(s.id)?.titulo || s.titulo || s.prompt || "sessão " + s.id.slice(0, 6), 40);
 }
+// A sala segue o grupo da barra lateral do Claude: nome do repositório (remote "origin") e,
+// sem git, o nome da pasta. Relido a cada 30 s, então muda sozinho quando o repositório muda.
+const cacheGit = new Map(); // pasta -> { nome, raiz, ts }
+function grupoDoGit(pasta) {
+  const c = cacheGit.get(pasta);
+  if (c && Date.now() - c.ts < 30_000) return c;
+  let dir = pasta, nome = null, raiz = null;
+  for (let i = 0; i < 40; i++) {
+    const g = path.join(dir, ".git");
+    try {
+      const st = fs.statSync(g);
+      let gitdir = g;
+      if (st.isFile()) {
+        const m = fs.readFileSync(g, "utf8").match(/gitdir:\s*(.+)/);
+        if (m) gitdir = path.resolve(dir, m[1].trim());
+      }
+      let comum = gitdir;
+      try { comum = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, "commondir"), "utf8").trim()); } catch { /* não é worktree */ }
+      raiz = path.basename(comum).toLowerCase() === ".git" ? path.dirname(comum) : dir;
+      try {
+        const cfg = fs.readFileSync(path.join(comum, "config"), "utf8");
+        const url = cfg.match(/\[remote "origin"\][^[]*?url\s*=\s*(\S+)/)?.[1];
+        if (url) nome = url.replace(/\.git$/i, "").split(/[\\/:]/).filter(Boolean).pop() || null;
+      } catch { /* sem config */ }
+      break;
+    } catch { /* sem .git aqui: sobe uma pasta */ }
+    const pai = path.dirname(dir);
+    if (pai === dir) break;
+    dir = pai;
+  }
+  const r = { nome, raiz, ts: Date.now() };
+  cacheGit.set(pasta, r);
+  return r;
+}
 function sala(cwd) {
   if (!cwd) return { chave: "?", nome: "Sem pasta" };
   const norm = cwd.replace(/\//g, "\\").replace(/\\+$/, "");
-  const m = norm.match(/^(.*)\\\.claude\\worktrees\\([^\\]+)/i);
-  const nome = m ? `${base(m[1])} · ${m[2]}` : base(norm) || norm;
-  return { chave: norm.toLowerCase(), nome, caminho: norm };
+  const git = grupoDoGit(norm);
+  const raiz = git.raiz ? git.raiz.replace(/\//g, "\\") : norm;
+  const nome = git.nome || base(raiz) || norm;
+  return { chave: raiz.toLowerCase(), nome, caminho: raiz };
 }
 
 const DADOS = arg("--dados", AQUI);
