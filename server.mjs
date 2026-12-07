@@ -283,7 +283,9 @@ function sala(cwd) {
   return { chave: norm.toLowerCase(), nome, caminho: norm };
 }
 
-const ARQ_MANUAL = path.join(AQUI, "estado-manual.json");
+const DADOS = arg("--dados", AQUI);
+try { fs.mkdirSync(DADOS, { recursive: true }); } catch { /* já existe */ }
+const ARQ_MANUAL = path.join(DADOS, "estado-manual.json");
 let manual = {}; // sessionId -> { modo: "casa" | "presente", ate: atividade no momento }
 try { manual = JSON.parse(fs.readFileSync(ARQ_MANUAL, "utf8")); } catch { /* primeira vez */ }
 const salvaManual = () => fs.writeFile(ARQ_MANUAL, JSON.stringify(manual, null, 1), () => {});

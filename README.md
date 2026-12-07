@@ -23,6 +23,48 @@ Um escritório em pixel art que mostra as sessões do Claude Code trabalhando.
 
 O custo é o **preço de API equivalente**, calculado a partir dos tokens. No plano Max não é cobrado assim.
 
+## Instalar (programa)
+
+1. Baixe o `EscritorioAgentes-Setup-<versão>.exe` mais novo em **Releases**: https://github.com/vini826/escritorio-agentes/releases
+2. Abra o arquivo.
+   - Se aparecer "O Windows protegeu o computador", clique em **Mais informações** e depois em **Executar assim mesmo**.
+   - O aviso aparece porque o instalador não tem certificado pago.
+3. Marque as opções que quiser e clique em **Instalar**.
+   - Não pede administrador.
+   - Já vem com o Node embutido: não precisa ter nada instalado.
+
+Depois de instalado:
+- **Atalho:** "Escritório dos agentes" no menu Iniciar e na área de trabalho. Abre numa janela própria.
+- **Ícone perto do relógio:** clique duplo abre o escritório. O botão direito dá as opções:
+  - avisos do Windows;
+  - ligar junto com o Windows;
+  - avisos instantâneos do Claude Code;
+  - pasta de registros;
+  - sair.
+- **Porta:** o programa usa a porta **3377**. Os registros e as escolhas ficam em `%LOCALAPPDATA%EscritorioAgentes`.
+- **Atualizar:** baixe e rode o instalador da versão nova por cima. Ele fecha o programa, troca os arquivos e mantém as opções.
+- **Desinstalar:** Configurações do Windows → Aplicativos → "Escritório dos agentes". Tira também os avisos do Claude e o início automático.
+
+## Gerar uma versão nova do instalador
+
+1. Suba o número em `package.json` ("version").
+2. Gere o instalador:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File build.ps1
+   ```
+   Ele sai em `distEscritorioAgentes-Setup-<versão>.exe`.
+3. Publique:
+   ```powershell
+   gh release create v<versão> distEscritorioAgentes-Setup-<versão>.exe
+   ```
+
+Para gerar o instalador, o PC precisa de:
+- Node, que vai embutido no instalador;
+- .NET Framework 4, que já vem no Windows;
+- Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
+
+O programa da bandeja está em `programa/Escritorio.cs` e o ícone sai de `ferramentas/icone.mjs`.
+
 ## Como funciona
 
 1. `server.mjs` (Node, sem dependências) lê as transcrições em `~/.claude/projects`:

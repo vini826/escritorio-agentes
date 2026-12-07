@@ -2,7 +2,7 @@
 // Nunca bloqueia nem decide nada: só repassa o evento e sai. Se o escritório estiver fechado, ignora.
 import http from "node:http";
 
-const porta = process.env.ESCRITORIO_PORTA || 3300;
+const porta = Number(process.argv[2]) || process.env.ESCRITORIO_PORTA || 3300;
 let corpo = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => (corpo += c));
