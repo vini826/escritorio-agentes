@@ -144,7 +144,10 @@ function vagasEstacao(est) {
   return lista;
 }
 
+let versaoDaPagina = null;
 function aplicaEstado(e) {
+  // Saiu versão nova do programa: recarrega a página para não ficar com o código antigo.
+  if (e.versao) { if (versaoDaPagina && versaoDaPagina !== e.versao) { location.reload(); return; } versaoDaPagina = e.versao; }
   dados = e;
   const vistas = new Set();
   const visiveis = e.salas.filter((s) => s.gerentes.some((g) => g.status !== "casa" || ents.has(g.id)));

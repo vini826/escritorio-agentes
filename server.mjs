@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
+let VERSAO = "dev";
+try { VERSAO = JSON.parse(fs.readFileSync(path.join(AQUI, "package.json"), "utf8")).version; } catch { /* sem package.json */ }
 const arg = (nome, padrao) => {
   const i = process.argv.indexOf(nome);
   return i > -1 ? process.argv[i + 1] : padrao;
@@ -193,7 +195,18 @@ function descreveEspera(nome, inp = {}) {
   if (n === "Workflow") return "o workflow";
   return corta(ferr.replace(/_/g, " "), 26);
 }
+// Ferramentas que não contam como "voltou a trabalhar" no meio de uma espera em laço.
+const NEUTRA_NA_ESPERA = /^(ToolSearch|TaskOutput|SendMessage|mcp__ccd_)/;
+function registraEspera(alvo, nome, inp, ts) {
+  if (ESPERA_CONHECIDA.test(nome)) {
+    if (!alvo.esperaDesde) { alvo.esperaDesde = ts; alvo.esperaTexto = descreveEspera(nome, inp); }
+    else if (/generate_/i.test(nome)) alvo.esperaTexto = descreveEspera(nome, inp);
+  } else if (!NEUTRA_NA_ESPERA.test(nome)) alvo.esperaDesde = 0;
+}
 function pendencia(alvo, agora) {
+  // Espera em laço: o agente só chama "jobs wait"/status de novo e de novo (o Higgsfield espera de 15 em 15 s).
+  if (alvo.turno !== false && alvo.esperaDesde && agora - alvo.esperaDesde > 45_000 && agora - alvo.ultimo < 10 * MIN)
+    return { texto: alvo.esperaTexto, desde: alvo.esperaDesde, ate: 0, laco: true };
   let maisVelha = null;
   for (const p of alvo.pendentes.values()) {
     if (NAO_E_ESPERA.has(p.nome)) continue;
@@ -244,6 +257,7 @@ function processaLinha(o, alvo, ehGerente) {
       alvo.turno = true;
       alvo.hookEsperando = null;
       alvo.acordaEm = 0;
+      alvo.esperaDesde = 0;
       const txt = blocos.find((b) => b.type === "text")?.text || "";
       if (!/^\s*</.test(txt) && !alvo.prompt) alvo.prompt = txt;
     }
@@ -253,6 +267,7 @@ function processaLinha(o, alvo, ehGerente) {
     for (const b of o.message.content || []) {
       if (b.type === "tool_use") {
         alvo.pendentes.set(b.id, { nome: b.name, ts, espera: descreveEspera(b.name, b.input) });
+        registraEspera(alvo, b.name, b.input, ts);
         if (b.name === "ScheduleWakeup" && !b.input?.stop) {
           alvo.acordaEm = ts + (Number(b.input?.delaySeconds) || 0) * 1000;
           alvo.acordaDesde = ts;
@@ -270,6 +285,7 @@ function processaLinha(o, alvo, ehGerente) {
   }
 }
 function fimDeTurno(s, ts) {
+  s.esperaDesde = 0;
   if (!s.turno) return;
   s.turno = false;
   s.pendentes.clear();
@@ -425,6 +441,7 @@ function estado() {
     let status;
     if (pend.some((p) => ESPERA_VOCE.has(p.nome)) || (s.hookEsperando && s.hookEsperando.ts >= s.ultimo - 1000))
       status = "esperando";
+    else if (pg?.laco) status = "aguardando";
     else if (s.turno && agora - s.ultimo < 20_000) status = "trabalhando";
     else if (pg) status = "aguardando";
     else if (s.turno && agora - s.ultimo < TRAVADO_MS) status = "trabalhando";
@@ -476,7 +493,7 @@ function estado() {
   const lista = [...salas.values()]
     .map((sl) => ({ ...sl, ultimo: Math.max(...sl.gerentes.map((g) => g.ultimo)) }))
     .sort((a, b) => a.inicio - b.inicio);
-  return { agora, janelaHoras: JANELA_H, salas: lista, avisos: avisos.splice(0) };
+  return { agora, versao: VERSAO, janelaHoras: JANELA_H, salas: lista, avisos: avisos.splice(0) };
 }
 
 const ultimoAviso = new Map();

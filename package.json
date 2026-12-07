@@ -1,6 +1,6 @@
 {
   "name": "escritorio-agentes",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Escritório em pixel art que mostra as sessões do Claude Code (gerentes) e os subagentes (operários) trabalhando.",
   "type": "module"
