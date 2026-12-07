@@ -34,11 +34,15 @@ const FRASES = {
     "me passa o açúcar?", "fila de render é a fila do banco", "tô só esperando terminar", "viu o placar de custos?",
     "segunda-feira, né…", "daqui a pouco eu volto pra mesa",
   ],
-  descanso: [
-    "terminei minha parte", "esperando o Vinícius responder…", "alguém tem tarefa pra mim?", "que dia, hein",
-    "vou tirar um cochilo", "pronto, entreguei", "bora um café?", "o Vinícius já viu?", "sofá bom esse",
-  ],
 };
+// Frases do descanso citam a pessoa pelo nome definido por ela (sem nome: "você").
+function frasesDescanso() {
+  const nome = (dados.usuario || "").trim();
+  return [
+    "terminei minha parte", nome ? `esperando resposta de ${nome}…` : "esperando a sua resposta…", "alguém tem tarefa pra mim?", "que dia, hein",
+    "vou tirar um cochilo", "pronto, entreguei", "bora um café?", nome ? `${nome} já viu?` : "você já viu?", "sofá bom esse",
+  ];
+}
 const FUNCAO = {
   builder: "obra", designer: "obra", executor: "obra", "general-purpose": "obra", claude: "obra", fork: "obra",
   revisor: "qualidade", verificador: "qualidade",
@@ -464,7 +468,7 @@ function conversa(e) {
   const vez = Math.floor(t / 3800);
   const fala = roda[vez % roda.length] === e;
   if (!fala) return { calado: true };
-  const lista = FRASES[e.lugar];
+  const lista = e.lugar === "descanso" ? frasesDescanso() : FRASES[e.lugar];
   let frase = lista[hash(e.id + ":" + vez) % lista.length];
   if (e.lugar === "copa" && e.dados?.acao && hash("x" + vez) % 3 === 0) frase = "tô esperando " + e.dados.acao.replace(/^comando: /, "o comando ");
   return { frase };
@@ -809,3 +813,41 @@ function conecta() {
 }
 conecta();
 setInterval(() => dados.salas.length && painel(), 30000);
+
+
+// ---------- nome do usuário ----------
+const btNome = document.getElementById("nome");
+function atualizaNome() { btNome.textContent = "👤 " + (dados.usuario || "seu nome"); }
+function abreJanelaNome() {
+  if (document.getElementById("janela-nome")) return;
+  const fundo = document.createElement("div");
+  fundo.id = "janela-nome";
+  fundo.innerHTML = '<div class="caixa" role="dialog" aria-modal="true" aria-labelledby="nome-tit"><h3 id="nome-tit">Como você quer ser chamado?</h3>' +
+    '<input type="text" maxlength="30" autocomplete="off" spellcheck="false"><div class="bts"><button class="agora">Agora não</button><button class="salvar">Salvar</button></div></div>';
+  document.body.appendChild(fundo);
+  const campo = fundo.querySelector("input");
+  campo.value = dados.usuario || "";
+  const fecha = () => fundo.remove();
+  const pula = () => { localStorage.setItem("escritorio-nome-pulado", "1"); fecha(); };
+  const salva = async () => {
+    const nome = campo.value.trim();
+    try {
+      const r = await fetch("/config", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nome }) });
+      if (!r.ok) { campo.style.borderColor = "#e5484d"; return; }
+      dados.usuario = nome; atualizaNome();
+    } catch { campo.style.borderColor = "#e5484d"; return; }
+    fecha();
+  };
+  fundo.querySelector(".salvar").onclick = salva;
+  fundo.querySelector(".agora").onclick = pula;
+  fundo.addEventListener("keydown", (ev) => { if (ev.key === "Enter") salva(); else if (ev.key === "Escape") pula(); });
+  campo.focus(); campo.select();
+}
+btNome.onclick = abreJanelaNome;
+let nomeConferido = false;
+const aplicaEstadoOriginal = aplicaEstado;
+aplicaEstado = function (e) {
+  aplicaEstadoOriginal(e);
+  atualizaNome();
+  if (!nomeConferido) { nomeConferido = true; if (!e.usuario && !localStorage.getItem("escritorio-nome-pulado")) abreJanelaNome(); }
+};

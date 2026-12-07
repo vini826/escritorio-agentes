@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 let VERSAO = "dev";
-try { VERSAO = JSON.parse(fs.readFileSync(path.join(AQUI, "package.json"), "utf8")).version; } catch { /* sem package.json */ }
+try { VERSAO = JSON.parse(fs.readFileSync(path.join(AQUI, "package.json"), "utf8").replace(/^﻿/, "")).version; } catch { /* sem package.json */ }
 const arg = (nome, padrao) => {
   const i = process.argv.indexOf(nome);
   return i > -1 ? process.argv[i + 1] : padrao;
@@ -386,7 +386,13 @@ async function varreOperarios(dirSessao, sessaoId, limite) {
         a.descricao = m.description || a.descricao;
         if (!a.modelo) a.modelo = m.model || "";
         a.profundidade = m.spawnDepth || 1;
-        if (m.finished && !a.terminou) {
+        // Parado pelo usuário (app ou TaskStop): o meta ganha stoppedByUser e não vem finished.
+        // Sai do escritório como concluído, mas sem aviso de "entregou".
+        if (m.stoppedByUser && !a.terminou) {
+          a.terminou = true;
+          a.parado = true;
+          a.fim = a.ultimo || mst.mtimeMs;
+        } else if (m.finished && !a.terminou) {
           a.terminou = true;
           a.fim = a.ultimo || mst.mtimeMs;
           if (!primeiraLeitura) aviso("concluido", a.id, `${a.tipo} terminou: ${corta(a.descricao, 40)}`);
@@ -461,6 +467,18 @@ function defineManual(id, modo) {
   salvaManual();
   return true;
 }
+
+const ARQ_CONFIG = path.join(DADOS, "config.json");
+let config = { nome: "" };
+try { const c = JSON.parse(fs.readFileSync(ARQ_CONFIG, "utf8")); if (typeof c.nome === "string") config.nome = c.nome; } catch { /* primeira vez */ }
+// Texto sem caracteres de controle, sem espaços nas pontas, até 30 caracteres; null se inválido.
+function nomeValido(v) {
+  if (typeof v !== "string") return null;
+  const n = v.trim();
+  if (n.length > 30 || /[\u0000-\u001f\u007f-\u009f]/.test(n)) return null;
+  return n;
+}
+const origemLocal = (o) => !o || /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o);
 
 const estadoAnterior = new Map();
 function estado() {
@@ -544,7 +562,7 @@ function estado() {
   const lista = [...salas.values()]
     .map((sl) => ({ ...sl, ultimo: Math.max(...sl.gerentes.map((g) => g.ultimo)) }))
     .sort((a, b) => a.inicio - b.inicio);
-  return { agora, versao: VERSAO, janelaHoras: JANELA_H, salas: lista, avisos: avisos.splice(0) };
+  return { agora, versao: VERSAO, usuario: config.nome, janelaHoras: JANELA_H, salas: lista, avisos: avisos.splice(0) };
 }
 
 const ultimoAviso = new Map();
@@ -631,6 +649,25 @@ const servidor = http.createServer(async (req, res) => {
       if (!/^local_[A-Za-z0-9-]{1,64}$/.test(id)) return res.writeHead(400).end();
       abreNoClaude(id);
       res.writeHead(204).end();
+    });
+    return;
+  }
+  if (url.pathname === "/config" && req.method === "GET") {
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ nome: config.nome }));
+    return;
+  }
+  if (url.pathname === "/config" && req.method === "POST") {
+    if (!origemLocal(req.headers.origin)) return res.writeHead(403).end();
+    let corpo = "";
+    req.on("data", (c) => { corpo += c; if (corpo.length > 1e4) req.destroy(); });
+    req.on("end", () => {
+      let nome = null;
+      try { nome = nomeValido(JSON.parse(corpo).nome); } catch { /* ignora */ }
+      if (nome === null) return res.writeHead(400).end();
+      config.nome = nome;
+      fs.writeFile(ARQ_CONFIG, JSON.stringify(config, null, 1), () => {});
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ nome }));
+      agendaEnvio(true);
     });
     return;
   }
