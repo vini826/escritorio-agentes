@@ -210,6 +210,7 @@ function pendencia(alvo, agora) {
   let maisVelha = null;
   for (const p of alvo.pendentes.values()) {
     if (NAO_E_ESPERA.has(p.nome)) continue;
+    if ((alvo.ultimaFala || 0) > p.ts + 3000) continue; // o agente seguiu em frente: não está esperando isso
     const limite = ESPERA_CONHECIDA.test(p.nome) ? 30_000 : 3 * MIN;
     if (agora - p.ts > limite && (!maisVelha || p.ts < maisVelha.ts)) maisVelha = p;
   }
@@ -261,7 +262,10 @@ function processaLinha(o, alvo, ehGerente) {
           alvo.fundo = { texto: p.espera, desde: ts, render: true };
         alvo.pendentes.delete(b.tool_use_id);
       }
-      else if (b.type === "text" && b.text) novoPedido = true;
+      else if (b.type === "text" && b.text) {
+        novoPedido = true;
+        if (b.text.startsWith("[Request interrupted")) alvo.pendentes.clear(); // comando interrompido não terá resultado
+      }
     }
     if (ehGerente && novoPedido) {
       alvo.turno = true;
@@ -275,6 +279,7 @@ function processaLinha(o, alvo, ehGerente) {
   }
   if (o.type === "assistant" && o.message) {
     somaUso(alvo, o.message);
+    if (ts > (alvo.ultimaFala || 0)) alvo.ultimaFala = ts;
     for (const b of o.message.content || []) {
       if (b.type === "tool_use") {
         alvo.pendentes.set(b.id, { nome: b.name, ts, espera: descreveEspera(b.name, b.input) });
