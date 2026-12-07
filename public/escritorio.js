@@ -558,7 +558,7 @@ function painel() {
       html += `<div class="pessoa${foco === g.id ? " foco" : ""}" data-id="${g.id}">
         <span class="bola st-${g.status}"></span>
         <span class="nome" title="${esc(g.nome)}">${esc(g.nome)}</span>
-        <span class="val">${dinheiro(g.custo + g.custoEquipe)} <button class="acao" data-acao="casa" data-id="${g.id}" title="Liberar pra casa. Volta sozinho se você mexer nessa sessão de novo.">🏠</button></span>
+        <span class="val">${dinheiro(g.custo + g.custoEquipe)} <button class="acao" data-acao="abrir" data-app="${g.app || ""}" title="Abrir esta sessão no Claude">↗</button><button class="acao" data-acao="casa" data-id="${g.id}" title="Liberar pra casa. Volta sozinho se você mexer nessa sessão de novo.">🏠</button></span>
         <span class="meta">${ROTULO[g.status]}${quando ? " " + quando : ""} · ${NOME_MODELO(g.modelo)}${g.acao && g.status !== "ocioso" ? " · " + esc(g.acao) : ""}</span>
       </div>`;
       const ativos = g.equipe.filter((a) => a.status === "trabalhando" || a.status === "travado");
@@ -605,6 +605,7 @@ document.getElementById("ponto").addEventListener("click", (ev) => {
   const bt = ev.target.closest("button.acao");
   if (bt) {
     ev.stopPropagation(); ev.preventDefault();
+    if (bt.dataset.acao === "abrir") { abreNoClaude(bt.dataset.app); return; }
     bt.disabled = true;
     fetch("/liberar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: bt.dataset.id, modo: bt.dataset.acao }) });
     return;
@@ -632,17 +633,26 @@ tela.addEventListener("mousemove", (ev) => {
   if (!achou) { dica.style.display = "none"; return; }
   const d = achou.dados || {};
   const linhas = achou.tipo === "gerente"
-    ? [`GERENTE · ${d.nome}`, `${ROTULO[d.status]} · ${NOME_MODELO(d.modelo)}`, d.acao ? `última ação: ${d.acao}` : "", `equipe: ${d.equipe.filter((a) => a.status === "trabalhando").length} trabalhando, ${d.equipe.filter((a) => a.status === "concluido").length} entregues`, `tokens: ${(d.tokens / 1e6).toFixed(1)} mi · ${dinheiro(d.custo)} (+ equipe ${dinheiro(d.custoEquipe)})`]
-    : [`OPERÁRIO · ${d.tipo}`, d.descricao, `${ROTULO[d.status]} há ${tempo(Date.now() - d.inicio)} · ${NOME_MODELO(d.modelo)}`, d.acao ? `agora: ${d.acao}` : "", `tokens: ${(d.tokens / 1e3).toFixed(0)} mil · ${dinheiro(d.custo)}`];
+    ? [`GERENTE · ${d.nome}`, "🖱 clique para abrir esta sessão no Claude", `${ROTULO[d.status]} · ${NOME_MODELO(d.modelo)}`, d.acao ? `última ação: ${d.acao}` : "", `equipe: ${d.equipe.filter((a) => a.status === "trabalhando").length} trabalhando, ${d.equipe.filter((a) => a.status === "concluido").length} entregues`, `tokens: ${(d.tokens / 1e6).toFixed(1)} mi · ${dinheiro(d.custo)} (+ equipe ${dinheiro(d.custoEquipe)})`]
+    : [`OPERÁRIO · ${d.tipo}`, "🖱 clique para abrir a sessão do gerente no Claude", d.descricao, `${ROTULO[d.status]} há ${tempo(Date.now() - d.inicio)} · ${NOME_MODELO(d.modelo)}`, d.acao ? `agora: ${d.acao}` : "", `tokens: ${(d.tokens / 1e3).toFixed(0)} mil · ${dinheiro(d.custo)}`];
   dica.textContent = linhas.filter(Boolean).join("\n");
   dica.style.display = "block";
   dica.style.left = Math.min(window.innerWidth - 350, ev.clientX + 14) + "px";
   dica.style.top = ev.clientY + 14 + "px";
 });
 tela.addEventListener("mouseleave", () => { mouse = null; dica.style.display = "none"; });
+function abreNoClaude(appId) {
+  if (!appId) { mostraAviso({ tipo: "travado", id: "semapp", texto: "Essa sessão não foi achada no app do Claude (talvez tenha sido aberta no terminal)." }); return; }
+  fetch("/abrir", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: appId }) });
+}
+function appDe(ent) {
+  if (ent.tipo === "gerente") return ent.dados?.app;
+  return ents.get(ent.chefe)?.dados?.app || dados.salas.flatMap((s) => s.gerentes).find((g) => g.id === ent.chefe)?.app;
+}
 tela.addEventListener("click", () => {
   if (!mouse) { foco = null; painel(); return; }
   foco = mouse.ent.id; painel();
+  abreNoClaude(appDe(mouse.ent));
   document.querySelector(`.pessoa[data-id="${foco}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 });
 

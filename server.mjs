@@ -6,6 +6,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const arg = (nome, padrao) => {
@@ -47,6 +48,58 @@ function custoDe(modelo, u) {
       (u.cache_read_input_tokens || 0) * p.cr) /
     1e6
   );
+}
+
+// ---------- sessões do app do Claude (para abrir a sessão certa com um clique) ----------
+// O app guarda um arquivo por sessão (local_<id>.json) com o título e o ID da transcrição (cliSessionId).
+const BASES_APP = [path.join(process.env.LOCALAPPDATA || "", "Claude-Data"), path.join(process.env.APPDATA || "", "Claude")];
+const sessoesApp = new Map(); // cliSessionId -> { id, titulo, arquivado }
+const lidosApp = new Map(); // arquivo -> { mtime, dados }
+let ultimaLeituraApp = 0;
+async function listaDirs(dir) {
+  try { return (await fsp.readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => path.join(dir, d.name)); }
+  catch { return []; }
+}
+async function leSessoesApp() {
+  if (Date.now() - ultimaLeituraApp < 10_000) return;
+  ultimaLeituraApp = Date.now();
+  const raizes = [];
+  for (const b of BASES_APP) {
+    raizes.push(path.join(b, "claude-code-sessions"));
+    for (const d of await listaDirs(b)) raizes.push(path.join(d, "claude-code-sessions"));
+  }
+  const diretos = new Map(), anteriores = new Map();
+  for (const raiz of raizes)
+    for (const conta of await listaDirs(raiz))
+      for (const org of await listaDirs(conta)) {
+        let nomes = [];
+        try { nomes = (await fsp.readdir(org)).filter((n) => /^local_.*\.json$/.test(n)); } catch { continue; }
+        for (const n of nomes) {
+          const arq = path.join(org, n);
+          let st;
+          try { st = await fsp.stat(arq); } catch { continue; }
+          let reg = lidosApp.get(arq);
+          if (!reg || reg.mtime !== st.mtimeMs) {
+            try {
+              const o = JSON.parse(await fsp.readFile(arq, "utf8"));
+              reg = { mtime: st.mtimeMs, dados: { id: o.sessionId, titulo: o.title || "", arquivado: !!o.isArchived, cli: o.cliSessionId, antes: o.priorCliSessionIds || [] } };
+              lidosApp.set(arq, reg);
+            } catch { continue; }
+          }
+          const d = reg.dados;
+          if (!/^local_[A-Za-z0-9-]{1,64}$/.test(d.id || "")) continue;
+          if (d.cli) diretos.set(d.cli, d);
+          for (const c of d.antes) if (typeof c === "string") anteriores.set(c, d);
+        }
+      }
+  sessoesApp.clear();
+  for (const [k, v] of anteriores) sessoesApp.set(k, v);
+  for (const [k, v] of diretos) sessoesApp.set(k, v); // o ID atual vale mais que um antigo
+}
+function abreNoClaude(id) {
+  const url = "claude://code/continue?session=" + id;
+  const [cmd, args] = process.platform === "win32" ? ["explorer.exe", [url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
 }
 
 // ---------- estado ----------
@@ -234,6 +287,7 @@ async function varre() {
       await varreOperarios(path.join(dir, id), id, limite);
     }
   }
+  await leSessoesApp();
   primeiraLeitura = false;
 }
 
@@ -273,7 +327,7 @@ async function varreOperarios(dirSessao, sessaoId, limite) {
 
 // ---------- status ----------
 function nomeGerente(s) {
-  return corta(s.titulo || s.prompt || "sessão " + s.id.slice(0, 6), 40);
+  return corta(sessoesApp.get(s.id)?.titulo || s.titulo || s.prompt || "sessão " + s.id.slice(0, 6), 40);
 }
 function sala(cwd) {
   if (!cwd) return { chave: "?", nome: "Sem pasta" };
@@ -341,13 +395,15 @@ function estado() {
       if (atv <= m.ate + 1500) { status = "casa"; liberado = true; }
       else { delete manual[s.id]; salvaManual(); if (!primeiraLeitura) aviso("voltou", s.id, `${nomeGerente(s)} voltou ao escritório`); }
     } else if (m?.modo === "presente" && status === "casa") status = "ocioso";
+    const doApp = sessoesApp.get(s.id);
+    if (doApp?.arquivado && status !== "trabalhando" && status !== "esperando") status = "casa"; // arquivada no app
     if (!s.cwd && !equipe.length && !s.tok.ids.size) continue; // arquivo vazio
     const r = sala(s.cwd);
     if (!salas.has(r.chave)) salas.set(r.chave, { ...r, inicio: s.inicio, gerentes: [] });
     const sl = salas.get(r.chave); sl.inicio = Math.min(sl.inicio || s.inicio, s.inicio || sl.inicio);
     const custoEquipe = equipe.reduce((t, a) => t + a.custo, 0);
     salas.get(r.chave).gerentes.push({
-      id: s.id, nome: nomeGerente(s), modelo: s.modelo, status, liberado,
+      id: s.id, nome: nomeGerente(s), modelo: s.modelo, status, liberado, app: doApp?.id || null,
       acao: status === "esperando" && s.hookEsperando ? "✋ " + corta(s.hookEsperando.msg, 30) : s.acao,
       desde: status === "ocioso" || status === "casa" ? s.fimTurno || s.ultimo : s.ultimo,
       inicio: s.inicio, ultimo: s.ultimo,
@@ -447,6 +503,21 @@ const servidor = http.createServer(async (req, res) => {
       try { const b = JSON.parse(corpo); ok = defineManual(String(b.id), b.modo); } catch { /* ignora */ }
       res.writeHead(ok ? 204 : 400).end();
       agendaEnvio(true);
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/abrir") {
+    // Só a própria página pode pedir (outro site no navegador não abre sessões por aqui).
+    const origem = req.headers.origin;
+    if (origem && !/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origem)) return res.writeHead(403).end();
+    let corpo = "";
+    req.on("data", (c) => { corpo += c; if (corpo.length > 1e4) req.destroy(); });
+    req.on("end", () => {
+      let id = "";
+      try { id = String(JSON.parse(corpo).id || ""); } catch { /* ignora */ }
+      if (!/^local_[A-Za-z0-9-]{1,64}$/.test(id)) return res.writeHead(400).end();
+      abreNoClaude(id);
+      res.writeHead(204).end();
     });
     return;
   }
