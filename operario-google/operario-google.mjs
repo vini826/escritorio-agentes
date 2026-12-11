@@ -210,6 +210,10 @@ async function main() {
   const raiz = git(pasta, "rev-parse", "--show-toplevel").out.trim();
   const nivel = o.nivel === "medio" ? "medio" : "bracal";
   const modelo = o.modelo || MODELOS[nivel];
+  if (/carbon/i.test(modelo) || modelo === "gemini-pro-orchestrator") {
+    console.log(`ERRO: o modelo ${modelo} (família Carbon) está proibido. Use Neon, Hydrogen ou Claude dentro do agy.`);
+    return 2;
+  }
   const timeoutS = Number(o.timeout) || 600;
   const maxDiff = Number(o["max-diff"]) || 300;
   const permitidos = String(o.permitidos).split(",").map((s) => normaliza(s.trim())).filter(Boolean);
