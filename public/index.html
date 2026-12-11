@@ -10,6 +10,8 @@
     --fundo: #1b1d24; --painel: #23262f; --linha: #343846; --texto: #e8e4da; --fraco: #9a9db0;
     --trabalhando: #3fb56b; --supervisionando: #4f8fe6; --esperando: #e5484d; --travado: #f0a030;
     --ocioso: #a3a7b5; --casa: #6b6f7d; --concluido: #6c7a89; --sumiu: #555a66;
+    --erro: #ea4335; --sem-cota: #f08a3c;
+    --google-azul: #4285f4; --google-vermelho: #ea4335; --google-amarelo: #fbbc05; --google-verde: #34a853;
     --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
   }
   * { box-sizing: border-box; }
@@ -20,6 +22,7 @@
   .chip { font: 12px var(--mono); padding: 3px 8px; border-radius: 3px; background: #1b1d24; border: 1px solid var(--linha); white-space: nowrap; }
   .chip b { font-weight: 700; }
   .chip.alerta { border-color: var(--esperando); color: #ffb3b5; animation: pisca 1s steps(2) infinite; }
+  .chip.alerta-cota { border-color: var(--sem-cota); color: #ffd2ad; }
   .chip.custo { margin-left: auto; }
   header button { font: 12px var(--mono); background: #1b1d24; color: var(--texto); border: 1px solid var(--linha); border-radius: 3px; padding: 3px 8px; cursor: pointer; }
   header button:hover { border-color: var(--fraco); }
@@ -42,12 +45,45 @@
   .operario { padding-left: 26px; }
   .operario .nome { font-weight: 500; }
   .tag { display: inline-block; font: 700 10.5px var(--mono); padding: 0 4px; border-radius: 2px; color: #111; margin-right: 4px; vertical-align: 1px; }
+  .tag-google { border-left: 3px solid var(--google-azul); box-shadow: inset 0 -1px 0 rgba(0,0,0,.25); color: #0e1116; }
+  .tag-g { background: linear-gradient(90deg, #4285f4 0 25%, #ea4335 25% 50%, #fbbc05 50% 75%, #34a853 75% 100%); color: #111; text-shadow: 0 0 2px #fff; }
   details.concl { margin: 0 8px 6px 34px; color: var(--fraco); font: 11.5px var(--mono); }
   details.concl summary { cursor: pointer; padding: 2px 0; }
   details.concl div { padding: 2px 0 2px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  details.concl div.item-g { cursor: pointer; border-radius: 2px; padding-right: 4px; }
+  details.concl div.item-g:hover { background: #2b2f3b; color: var(--texto); }
   .st-trabalhando { background: var(--trabalhando); } .st-supervisionando { background: var(--supervisionando); }
   .st-esperando { background: var(--esperando); animation: pisca 1s steps(2) infinite; } .st-travado { background: var(--travado); }
   .st-ocioso { background: var(--ocioso); } .st-aguardando { background: #b48cf0; } .st-casa { background: var(--casa); } .st-concluido { background: var(--concluido); } .st-sumiu { background: var(--sumiu); }
+  .st-erro { background: var(--erro); } .st-sem_cota { background: var(--sem-cota); }
+  .eco-card { margin: 0 8px 10px; border: 1px solid var(--linha); border-radius: 4px; background: #1f222a; padding: 8px; font: 11.5px var(--mono); display: grid; gap: 7px; }
+  .eco-alerta { background: #381e18; border: 1px solid var(--sem-cota); color: #ffd2ad; padding: 5px 7px; border-radius: 3px; font-weight: 700; }
+  .eco-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .eco-box { background: #181a21; border: 1px solid #2b2f3b; border-radius: 3px; padding: 5px 7px; min-width: 0; }
+  .eco-box .lbl { color: var(--fraco); font-size: 10px; text-transform: uppercase; letter-spacing: .4px; }
+  .eco-box .num { font-size: 13px; font-weight: 700; color: var(--texto); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .eco-box .sub { color: var(--fraco); font-size: 10.5px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .eco-barras { display: grid; gap: 4px; }
+  .eco-barra-linha { display: grid; grid-template-columns: 52px 1fr auto; gap: 6px; align-items: center; font-size: 11px; }
+  .eco-barra { height: 7px; background: #12141a; border: 1px solid #000; }
+  .eco-barra > i { display: block; height: 100%; }
+  .eco-rodape { color: var(--fraco); font-size: 10.5px; display: flex; flex-wrap: wrap; gap: 3px 10px; border-top: 1px solid #2b2f3b; padding-top: 5px; }
+  #conversa { margin: 10px 8px 4px; border: 2px solid #000; box-shadow: 2px 2px 0 #000; background: #15171e; border-radius: 3px; overflow: hidden; }
+  #conversa .conv-cab { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: #222633; border-bottom: 1px solid var(--linha); font: 11.5px var(--mono); }
+  #conversa .bola { width: 9px; height: 9px; border: 1px solid #000; flex: none; }
+  #conversa .conv-tit { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  #conversa .conv-vivo { color: var(--google-verde); font-size: 10.5px; white-space: nowrap; animation: pisca 1.2s steps(2) infinite; }
+  #conversa .conv-sub { padding: 4px 8px; font: 11px var(--mono); color: var(--fraco); border-bottom: 1px solid #262a36; background: #1a1d26; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #conversa .conv-corpo { max-height: 260px; overflow: auto; padding: 7px 8px; font: 11.5px/1.4 var(--mono); display: flex; flex-direction: column; gap: 5px; }
+  .conv-ev { padding: 4px 6px; border-radius: 2px; border-left: 3px solid var(--linha); background: #1c202a; word-break: break-word; }
+  .conv-ev.ferramenta { border-left-color: var(--google-azul); color: #cde1ff; }
+  .conv-ev.texto { border-left-color: var(--google-verde); white-space: pre-wrap; color: var(--texto); }
+  .conv-ev.fim { border-left-color: var(--google-amarelo); color: #f6e7b2; font-weight: 700; }
+  .conv-ev.prompt { border-left-color: var(--fraco); color: var(--fraco); }
+  .conv-ev.prompt summary { cursor: pointer; }
+  .conv-ev.prompt pre { margin: 4px 0 0; white-space: pre-wrap; font: 10.5px/1.35 var(--mono); color: #bfc3d4; max-height: 140px; overflow: auto; }
+  .conv-ts { color: var(--fraco); font-size: 10px; margin-right: 5px; }
+  .conv-vazio { color: var(--fraco); padding: 8px 4px; text-align: center; }
   @keyframes pisca { 50% { opacity: .35; } }
   #avisos { position: fixed; right: 356px; top: 52px; display: flex; flex-direction: column; gap: 6px; z-index: 5; pointer-events: none; }
   .aviso { font: 12.5px var(--mono); background: #101218; border: 2px solid #000; box-shadow: 3px 3px 0 #000; padding: 8px 10px; max-width: 360px; animation: entra .2s steps(3); }
@@ -80,6 +116,7 @@
   <span class="chip"><b id="n-pend">0</b> pendentes</span>
   <span class="chip"><b id="n-oc">0</b> ociosos</span>
   <span class="chip"><b id="n-op">0</b> operários na obra</span>
+  <span class="chip" id="chip-google" hidden></span>
   <span class="chip custo" title="Preço de API equivalente. No plano Max não é cobrado assim.">≈ <b id="custo">US$ 0</b> nas últimas <span id="janela">12</span> h</span>
   <button id="nome" title="Seu nome nas conversas do escritório">👤 seu nome</button>
   <button id="som" title="Som dos avisos">🔊 som</button>
@@ -88,8 +125,11 @@
 <main>
   <div id="palco"><canvas id="tela"></canvas><div id="vazio" hidden>Ninguém no escritório agora.<br>Abra uma sessão do Claude Code e ela aparece aqui.</div></div>
   <aside>
+    <section id="conversa" hidden></section>
     <h2>Quadro de ponto</h2>
     <div id="ponto"></div>
+    <h2>Economia Google</h2>
+    <div id="economia"></div>
     <h2>Legenda</h2>
     <div class="legenda">
       <div><span class="q st-trabalhando"></span>trabalhando</div>
@@ -99,7 +139,10 @@
       <div><span class="q st-aguardando"></span>pendente: esperando algo terminar (render, comando longo): vai pra copa tomar café e conversar</div>
       <div><span class="q st-ocioso"></span>ocioso: terminou e está livre (no sofá do descanso)</div>
       <div><span class="q st-casa"></span>foi pra casa (ocioso há mais de 3 h)</div>
+      <div><span class="q st-erro"></span>erro (operário Google falhou)</div>
+      <div><span class="q st-sem_cota"></span>sem cota (cota do Google esgotada)</div>
       <div>Gerente = sessão principal · Operário = subagente</div>
+      <div>Operário Google = capacete branco com faixa colorida · clique para ver a conversa ao vivo.</div>
       <div>Clique num boneco (ou no <kbd>↗</kbd>) para abrir a sessão dele no Claude.</div>
       <div><kbd>🏠</kbd> libera o gerente pra casa (a sala some se ficar vazia); ele volta sozinho quando você mexer na sessão. <kbd>↩</kbd> chama de volta.</div>
       <div>Cada repositório é uma sala (mesmo nome do grupo no Claude) · custo = preço de API</div>

@@ -47,15 +47,18 @@ const FUNCAO = {
   builder: "obra", designer: "obra", executor: "obra", "general-purpose": "obra", claude: "obra", fork: "obra",
   revisor: "qualidade", verificador: "qualidade",
   Explore: "pesquisa", "pesquisador-web": "pesquisa", "web-fetch": "pesquisa", Plan: "pesquisa", "claude-code-guide": "pesquisa",
+  "google-criador": "obra", "google-revisor": "qualidade", "google-leitor": "pesquisa",
 };
 const COR_TIPO = {
   builder: "#f2b632", designer: "#e9609b", executor: "#b8bec8", "general-purpose": "#f4f1e8", claude: "#d97757", fork: "#d97757",
   revisor: "#4f8fe6", verificador: "#3fb56b", Explore: "#a06be6", "pesquisador-web": "#f08a3c", "web-fetch": "#e86f3a",
   Plan: "#36c2c2", "claude-code-guide": "#8fd14f",
+  "google-criador": "#4285f4", "google-revisor": "#34a853", "google-leitor": "#fbbc05",
 };
 const COR_STATUS = {
   trabalhando: "#3fb56b", supervisionando: "#4f8fe6", esperando: "#e5484d", travado: "#f0a030",
   ocioso: "#a3a7b5", aguardando: "#b48cf0", casa: "#6b6f7d", concluido: "#6c7a89", sumiu: "#555a66",
+  erro: "#ea4335", sem_cota: "#f08a3c",
 };
 const PISOS = [
   ["#b07a4a", "#a56f40", "#8c5c34"], ["#6f7f95", "#667589", "#55627a"], ["#5f8a6a", "#577f61", "#466a50"],
@@ -96,6 +99,22 @@ const OPERARIO = [
   ".SVYYYYYYVS.",
   ".SVCCCCCCVS.",
   "..VCCCCCCV..",
+  "...PPPPPP...",
+];
+const OPERARIO_GOOGLE = [
+  "....WWWW....",
+  "...WHHHHW...",
+  "..WW1234WW..",
+  ".WWWWWWWWWW.",
+  "...SSSSSS...",
+  "...SeSSeS...",
+  "...SSSSSS...",
+  "....SSSS....",
+  "..VVWWWWVV..",
+  ".SVVW14WVVS.",
+  ".SVVW23WVVS.",
+  ".SVVWWWWVVS.",
+  "..VVVVVVVV..",
   "...PPPPPP...",
 ];
 const PERNAS = {
@@ -139,8 +158,30 @@ function paletaOperario(id, tipo) {
     P: "#2d3a6b", B: "#4a2f1d",
   };
 }
+function paletaGerenteGoogle(id, status) {
+  const h = hash(id);
+  return {
+    h: CABELOS[h % CABELOS.length], S: PELES[(h >> 3) % PELES.length], e: "#1a1a1a",
+    J: "#243b6b", W: "#f1efe8", T: status === "esperando" ? "#ea4335" : "#4285f4",
+    K: "#23252d", P: "#23252d", B: "#121212",
+  };
+}
+function paletaOperarioGoogle(id, tipo) {
+  const h = hash(id);
+  const cor = COR_TIPO[tipo] || "#4285f4";
+  return {
+    W: "#eef2f8", H: cor, V: cor,
+    1: "#4285f4", 2: "#ea4335", 3: "#fbbc05", 4: "#34a853",
+    S: PELES[h % PELES.length], e: "#1a1a1a",
+    P: "#263248", B: "#1e2430",
+  };
+}
+function nomeCurtoGoogle(tipo, papel) {
+  const p = papel || String(tipo || "").replace(/^google-/, "") || "op";
+  return "G·" + p;
+}
 function corpo(ent, pernas) {
-  const base = ent.tipo === "gerente" ? GERENTE : OPERARIO;
+  const base = ent.tipo === "gerente" ? GERENTE : ent.google ? OPERARIO_GOOGLE : OPERARIO;
   const p = pernas.map((l) => (ent.tipo === "gerente" ? l.replace(/P/g, "K") : l));
   return sprite([...base, ...p], ent.paleta);
 }
@@ -195,11 +236,12 @@ function aplicaEstado(e) {
       let ent = ents.get(g.id);
       const mesa = MESAS_GERENTE[gi];
       const naMesa = { x: mesa.x + 16, y: mesa.y + 6 };
+      const palGer = g.google ? paletaGerenteGoogle(g.id, g.status) : paletaGerente(g.id, g.status);
       if (!ent) {
-        ent = { id: g.id, tipo: "gerente", sala: s.chave, x: naMesa.x, y: naMesa.y, caminho: [], paleta: paletaGerente(g.id, g.status) };
+        ent = { id: g.id, tipo: "gerente", google: !!g.google, sala: s.chave, x: naMesa.x, y: naMesa.y, caminho: [], paleta: palGer };
         ents.set(g.id, ent);
       }
-      ent.dados = g; ent.sala = s.chave; ent.mesa = mesa; ent.paleta = paletaGerente(g.id, g.status);
+      ent.dados = g; ent.google = !!g.google; ent.sala = s.chave; ent.mesa = mesa; ent.paleta = palGer;
       const destino = g.status === "aguardando" ? "copa" : g.status === "ocioso" || semMesa ? "descanso" : "mesa";
       const vaiPraCopa = destino !== "mesa";
       if (vaiPraCopa && ent.lugar !== destino) {
@@ -225,7 +267,8 @@ function aplicaEstado(e) {
         const est = FUNCAO[a.tipo] || "obra";
         if (!op) {
           const vaga = pegaVaga(sl, est, a.id);
-          op = { id: a.id, tipo: "operario", sala: s.chave, estacao: est, vaga, paleta: paletaOperario(a.id, a.tipo), caminho: [] };
+          const palOp = a.google ? paletaOperarioGoogle(a.id, a.tipo) : paletaOperario(a.id, a.tipo);
+          op = { id: a.id, tipo: "operario", google: !!a.google, sala: s.chave, estacao: est, vaga, paleta: palOp, caminho: [] };
           const alvo = vaga ? { x: vaga.x + 12, y: vaga.y + 4 } : { x: ESTACOES[est].rotuloX + (hash(a.id) % 5) * 10 - 20, y: 182 };
           op.assento = alvo; op.base = alvo; op.lugar = vaga ? "mesa" : "pe";
           if (primeiro) { op.x = alvo.x; op.y = alvo.y; }
@@ -236,7 +279,8 @@ function aplicaEstado(e) {
           }
           ents.set(a.id, op);
         }
-        op.dados = a; op.chefe = g.id;
+        op.dados = a; op.chefe = g.id; op.google = !!a.google;
+        if (op.tipo === "operario") op.paleta = a.google ? paletaOperarioGoogle(a.id, a.tipo) : paletaOperario(a.id, a.tipo);
         if (!ativo && !op.saindo) {
           op.saindo = true;
           soltaVaga(sl, op);
@@ -282,6 +326,8 @@ function aplicaEstado(e) {
   primeiro = false;
   medidas();
   painel();
+  painelEconomia();
+  atualizaConversaSeAberta();
   for (const av of e.avisos || []) mostraAviso(av);
 }
 
@@ -412,7 +458,7 @@ function desenhaSala(sl) {
   texto("DESCANSO", COPA_X + 52, 202, 6, "#c7d0e0", "center", "800");
 }
 
-function frenteMesaGerente(m, ligado, nome) {
+function frenteMesaGerente(m, ligado, nome, google) {
   r(m.x, m.y + 4, m.w, m.h, "#5a3d22"); r(m.x, m.y + 4, m.w, 3, "#7a5432"); r(m.x + 2, m.y + m.h + 4, 3, 4, "#3a2716"); r(m.x + m.w - 5, m.y + m.h + 4, 3, 4, "#3a2716");
   // monitores
   for (const mx of [m.x + 27, m.x + 37]) {
@@ -420,17 +466,27 @@ function frenteMesaGerente(m, ligado, nome) {
     if (ligado) for (let i = 0; i < 3; i++) r(mx + 2, m.y - 4 + i * 2, 2 + ((t / 150 + i * 3 + mx) % 5 | 0), 1, "#d9f2ff");
     r(mx + 4, m.y + 2, 2, 2, "#111");
   }
+  if (google) {
+    r(m.x + 6, m.y + 8, 9, 1, "#4285f4"); r(m.x + 15, m.y + 8, 9, 1, "#ea4335");
+    r(m.x + 24, m.y + 8, 9, 1, "#fbbc05"); r(m.x + 33, m.y + 8, 9, 1, "#34a853");
+  }
   // placa de nome
   r(m.x + 6, m.y + 9, m.w - 12, 7, "#d8c79a"); r(m.x + 6, m.y + 15, m.w - 12, 1, "#8f7f55");
   ctx.save(); ctx.beginPath(); ctx.rect(m.x + 7, m.y + 9, m.w - 14, 7); ctx.clip();
-  texto(nome ? curto(nome, 15) : "GERENTE", m.x + m.w / 2, m.y + 10.2, 4.2, "#3a2a14", "center", "800"); ctx.restore();
+  texto(google ? "GOOGLE" : nome ? curto(nome, 15) : "GERENTE", m.x + m.w / 2, m.y + 10.2, 4.2, "#3a2a14", "center", "800"); ctx.restore();
 }
-function frenteMesaOperario(v, ligado, cor, rotulo) {
+function frenteMesaOperario(v, ligado, cor, rotulo, google) {
   r(v.x, v.y + 2, 32, 12, "#8a6a48"); r(v.x, v.y + 2, 32, 3, "#a5845f"); r(v.x + 1, v.y + 14, 2, 4, "#5a3d22"); r(v.x + 29, v.y + 14, 2, 4, "#5a3d22");
   r(v.x + 20, v.y - 6, 10, 8, "#111"); r(v.x + 21, v.y - 5, 8, 6, ligado ? (cor || "#4fa3e0") : "#2a2e38");
   if (ligado) for (let i = 0; i < 3; i++) r(v.x + 22, v.y - 4 + i * 2, 1 + ((t / 120 + i * 2 + v.x) % 6 | 0), 1, "#ffffffcc");
   r(v.x + 24, v.y + 2, 2, 1, "#111");
   r(v.x + 6, v.y + 3, 10, 2, "#2c2c34"); // teclado
+  if (google) {
+    r(v.x + 21, v.y - 7, 2, 1, "#4285f4"); r(v.x + 23, v.y - 7, 2, 1, "#ea4335");
+    r(v.x + 25, v.y - 7, 2, 1, "#fbbc05"); r(v.x + 27, v.y - 7, 2, 1, "#34a853");
+    r(v.x + 1, v.y + 13, 8, 1, "#4285f4"); r(v.x + 9, v.y + 13, 7, 1, "#ea4335");
+    r(v.x + 16, v.y + 13, 7, 1, "#fbbc05"); r(v.x + 23, v.y + 13, 8, 1, "#34a853");
+  }
   if (rotulo) {
     ctx.save(); ctx.beginPath(); ctx.rect(v.x + 1, v.y + 6, 30, 7); ctx.clip();
     texto(rotulo, v.x + 16, v.y + 7, 4.2, "#2a1a0a", "center", "800"); ctx.restore();
@@ -480,8 +536,14 @@ function balao(ent) {
   let txt = "", cor = "#fff", borda = "#000";
   const conv = !ent.saindo && !(foco === ent.id || mouse?.ent === ent) ? conversa(ent) : null;
   if (conv?.calado) return;
-  if (ent.saindo && ent.tipo === "operario") { txt = "✓ pronto"; cor = "#dff7e6"; }
+  if (ent.saindo && ent.tipo === "operario") {
+    if (d.status === "sem_cota") { txt = "🚫 sem cota"; cor = "#ffe4cc"; borda = "#b85600"; }
+    else if (d.status === "erro") { txt = d.acao || "✗ erro"; cor = "#ffd9da"; borda = "#b42318"; }
+    else { txt = "✓ pronto"; cor = "#dff7e6"; }
+  }
   else if (ent.saindo) txt = "👋 indo pra casa";
+  else if (d.status === "sem_cota") { txt = "🚫 sem cota"; cor = "#ffe4cc"; borda = "#b85600"; }
+  else if (d.status === "erro") { txt = d.acao || "✗ erro"; cor = "#ffd9da"; borda = "#b42318"; }
   else if (d.status === "esperando") { txt = Math.floor(t / 400) % 2 ? "❗ precisa de você" : "❗"; cor = "#ffd9da"; borda = "#a11"; }
   else if (d.status === "travado") { txt = "❓ sem sinal " + tempo(Date.now() - d.ultimo); cor = "#ffe8c2"; }
   else if (conv?.frase) { txt = "💬 " + conv.frase; cor = "#ffffff"; borda = "#333"; }
@@ -511,7 +573,7 @@ function plaquinha(ent) {
   const d = ent.dados; if (!d) return;
   if (ent.tipo === "gerente" && ent.lugar === "mesa" && !andando(ent)) return; // a mesa já diz
   if ((ent.lugar === "copa" || ent.lugar === "descanso") && !andando(ent) && foco !== ent.id && mouse?.ent !== ent) return; // muito perto: nome só no mouse
-  const nome = ent.tipo === "gerente" ? curto(d.nome, 16) : d.tipo;
+  const nome = ent.tipo === "gerente" ? curto(d.nome, 16) : ent.google ? nomeCurtoGoogle(d.tipo, d.papel) : d.tipo;
   ctx.font = `700 4.2px "Cascadia Mono", Consolas, monospace`;
   const w = Math.ceil(ctx.measureText(nome).width) + 4;
   if (ent.tipo === "operario" && ent.lugar === "mesa" && !andando(ent)) return; // nome na mesa
@@ -573,7 +635,7 @@ function quadro(agora) {
       const ligado = sentado && ["trabalhando", "supervisionando", "esperando"].includes(ent.dados?.status);
       r(m.x + 10, m.y - 10, 12, 14, "#262833"); r(m.x + 11, m.y - 9, 10, 4, "#363a48");
       if (sentado) desenhaPessoa(ent, true);
-      if (id || i === 0) frenteMesaGerente(m, ligado, ent?.dados?.nome);
+      if (id || i === 0) frenteMesaGerente(m, ligado, ent?.dados?.nome, !!ent?.google);
     });
     // mesas dos operários
     for (const est of Object.keys(ESTACOES)) {
@@ -584,7 +646,8 @@ function quadro(agora) {
         r(v.x + 7, v.y - 9, 10, 11, "#262833"); r(v.x + 8, v.y - 8, 8, 3, "#363a48");
         if (sentado) desenhaPessoa(ent, true);
         const cor = ent ? COR_TIPO[ent.dados?.tipo] : null;
-        frenteMesaOperario(v, sentado && ent.dados?.status === "trabalhando", cor ? escurece(cor, 0.85) : null, ent ? curto(ent.dados?.tipo, 12) : "");
+        const rot = ent ? (ent.google ? nomeCurtoGoogle(ent.dados?.tipo, ent.dados?.papel) : curto(ent.dados?.tipo, 12)) : "";
+        frenteMesaOperario(v, sentado && ent.dados?.status === "trabalhando", cor ? escurece(cor, 0.85) : null, rot, !!ent?.google);
         if (sentado && ent.dados?.status === "aguardando") { r(v.x + 2, v.y - 2, 4, 4, "#f4f1e8"); r(v.x + 2, v.y - 2, 4, 1, "#6b3f1f"); r(v.x + 6, v.y - 1, 1, 2, "#f4f1e8"); if (Math.floor(t / 500) % 2) r(v.x + 3, v.y - 5, 1, 2, "#ffffff90"); }
       });
     }
@@ -622,11 +685,33 @@ requestAnimationFrame(quadro);
 
 // ---------- painel ----------
 const NOME_MODELO = (m) => {
-  const x = String(m || "").match(/claude-(\w+)-(\d+)(?:-(\d+))?/);
-  return x ? x[1][0].toUpperCase() + x[1].slice(1) + " " + x[2] + (x[3] && x[3].length < 3 ? "." + x[3] : "") : m || "";
+  const s = String(m || "");
+  const x = s.match(/claude-(\w+)-(\d+)(?:-(\d+))?/);
+  if (x) return x[1][0].toUpperCase() + x[1].slice(1) + " " + x[2] + (x[3] && x[3].length < 3 ? "." + x[3] : "");
+  const g = s.match(/gemini-(\d+(?:\.\d+)?)-([a-z0-9]+)(?:-([a-z0-9]+))?/i);
+  if (g) return "Gemini " + g[1] + " " + g[2][0].toUpperCase() + g[2].slice(1) + (g[3] ? " " + g[3] : "");
+  return s;
 };
-const dinheiro = (v) => "US$ " + (v < 10 ? v.toFixed(2) : v.toFixed(0));
-const ROTULO = { trabalhando: "trabalhando", supervisionando: "esperando a equipe", esperando: "esperando você", travado: "sem sinal", ocioso: "ocioso", aguardando: "pendente", casa: "em casa", concluido: "concluído", sumiu: "sumiu" };
+const dinheiro = (v) => { v = Number(v) || 0; return "US$ " + (v < 10 ? v.toFixed(2) : v.toFixed(0)); };
+const ROTULO = {
+  trabalhando: "trabalhando", supervisionando: "esperando a equipe", esperando: "esperando você", travado: "sem sinal",
+  ocioso: "ocioso", aguardando: "pendente", casa: "em casa", concluido: "concluído", sumiu: "sumiu",
+  erro: "erro", sem_cota: "sem cota",
+};
+function formataDuracao(seg) {
+  seg = Math.max(0, Math.round(Number(seg) || 0));
+  if (seg < 60) return seg + " s";
+  const m = Math.floor(seg / 60), s = seg % 60;
+  if (m < 60) return m + " min" + (s ? " " + s + " s" : "");
+  const h = Math.floor(m / 60), rm = m % 60;
+  return h + " h" + (rm ? " " + rm + " min" : "");
+}
+function formataTokens(n) {
+  n = Number(n) || 0;
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + " mi";
+  if (n >= 1e3) return Math.round(n / 1e3) + " mil";
+  return String(Math.round(n));
+}
 
 function painel() {
   const el = document.getElementById("ponto");
@@ -654,27 +739,75 @@ function painel() {
     html += `<div class="sala"><div class="cab"><b>${esc(s.nome)}</b><small title="${esc(s.caminho || "")}">${presentes.length} gerente${presentes.length > 1 ? "s" : ""}</small></div>`;
     for (const g of presentes) {
       const quando = g.status === "aguardando" ? "há " + tempo(agora - g.desde) : g.status === "ocioso" ? "há " + tempo(agora - g.desde) : g.status === "travado" ? "sem sinal há " + tempo(agora - g.ultimo) : "";
-      html += `<div class="pessoa${foco === g.id ? " foco" : ""}" data-id="${g.id}">
-        <span class="bola st-${g.status}"></span>
-        <span class="nome" title="${esc(g.nome)}">${esc(g.nome)}</span>
-        <span class="val">${dinheiro(g.custo + g.custoEquipe)} <button class="acao" data-acao="abrir" data-app="${g.app || ""}" title="Abrir esta sessão no Claude">↗</button><button class="acao" data-acao="casa" data-id="${g.id}" title="Liberar pra casa. Volta sozinho se você mexer nessa sessão de novo.">🏠</button></span>
-        <span class="meta">${ROTULO[g.status]}${quando ? " " + quando : ""} · ${NOME_MODELO(g.modelo)}${g.acao && g.status !== "ocioso" ? " · " + esc(g.acao) : ""}</span>
-      </div>`;
-      const ativos = g.equipe.filter((a) => a.status === "trabalhando" || a.status === "travado" || a.status === "aguardando");
-      const feitos = g.equipe.filter((a) => a.status === "concluido").sort((a, b) => b.fim - a.fim);
-      for (const a of ativos) {
-        html += `<div class="pessoa operario${foco === a.id ? " foco" : ""}" data-id="${a.id}">
-          <span class="bola st-${a.status}"></span>
-          <span class="nome" title="${esc(a.descricao)}"><span class="tag" style="background:${COR_TIPO[a.tipo] || "#ccc"}">${esc(a.tipo)}</span>${esc(a.descricao)}</span>
-          <span class="val">${dinheiro(a.custo)}</span>
-          <span class="meta">${a.status === "aguardando" ? "pendente há " + tempo(agora - a.desde) : a.status === "travado" ? "sem sinal há " + tempo(agora - a.ultimo) : tempo(agora - a.inicio) + " trabalhando"} · ${NOME_MODELO(a.modelo)} · ${esc(a.acao || "")}</span>
+      if (g.google) {
+        html += `<div class="pessoa${foco === g.id ? " foco" : ""}" data-id="${esc(g.id)}" data-google-gerente="1">
+          <span class="bola st-${g.status}"></span>
+          <span class="nome" title="${esc(g.nome)}"><span class="tag tag-g">G</span>${esc(g.nome)}</span>
+          <span class="val">Google</span>
+          <span class="meta">${ROTULO[g.status] || g.status}${quando ? " " + quando : ""}${g.acao && g.status !== "ocioso" ? " · " + esc(g.acao) : ""}</span>
+        </div>`;
+      } else {
+        html += `<div class="pessoa${foco === g.id ? " foco" : ""}" data-id="${g.id}">
+          <span class="bola st-${g.status}"></span>
+          <span class="nome" title="${esc(g.nome)}">${esc(g.nome)}</span>
+          <span class="val">${dinheiro(g.custo + g.custoEquipe)} <button class="acao" data-acao="abrir" data-app="${g.app || ""}" title="Abrir esta sessão no Claude">↗</button><button class="acao" data-acao="casa" data-id="${g.id}" title="Liberar pra casa. Volta sozinho se você mexer nessa sessão de novo.">🏠</button></span>
+          <span class="meta">${ROTULO[g.status]}${quando ? " " + quando : ""} · ${NOME_MODELO(g.modelo)}${g.acao && g.status !== "ocioso" ? " · " + esc(g.acao) : ""}</span>
         </div>`;
       }
+      const ativos = g.equipe.filter((a) => a.status === "trabalhando" || a.status === "travado" || a.status === "aguardando");
+      const feitos = g.equipe
+        .filter((a) => a.status === "concluido" || (a.google && (a.status === "erro" || a.status === "sem_cota")))
+        .sort((a, b) => (b.fim || b.ultimo || 0) - (a.fim || a.ultimo || 0));
+      for (const a of ativos) {
+        if (a.google) {
+          const stTxt = a.status === "aguardando" ? "na fila há " + tempo(agora - a.desde)
+            : a.status === "travado" ? "sem sinal há " + tempo(agora - a.ultimo)
+            : tempo(agora - a.inicio) + " trabalhando";
+          html += `<div class="pessoa operario${foco === a.id ? " foco" : ""}" data-id="${esc(a.id)}" data-google="1">
+            <span class="bola st-${a.status}"></span>
+            <span class="nome" title="${esc(a.tipo + (a.descricao ? " · " + a.descricao : ""))}"><span class="tag tag-google" style="background:${COR_TIPO[a.tipo] || "#4285f4"}">${esc(nomeCurtoGoogle(a.tipo, a.papel))}</span>${esc(a.descricao || a.papel || "operário Google")}</span>
+            <span class="val">${a.passos ? a.passos + "p " : ""}<button class="acao" data-acao="conversa" data-id="${esc(a.id)}" title="Ver conversa ao vivo">💬</button></span>
+            <span class="meta">${stTxt}${a.modelo ? " · " + esc(NOME_MODELO(a.modelo)) : ""}${a.acao ? " · " + esc(a.acao) : ""}</span>
+          </div>`;
+        } else {
+          html += `<div class="pessoa operario${foco === a.id ? " foco" : ""}" data-id="${a.id}">
+            <span class="bola st-${a.status}"></span>
+            <span class="nome" title="${esc(a.descricao)}"><span class="tag" style="background:${COR_TIPO[a.tipo] || "#ccc"}">${esc(a.tipo)}</span>${esc(a.descricao)}</span>
+            <span class="val">${dinheiro(a.custo)}</span>
+            <span class="meta">${a.status === "aguardando" ? "pendente há " + tempo(agora - a.desde) : a.status === "travado" ? "sem sinal há " + tempo(agora - a.ultimo) : tempo(agora - a.inicio) + " trabalhando"} · ${NOME_MODELO(a.modelo)} · ${esc(a.acao || "")}</span>
+          </div>`;
+        }
+      }
       if (feitos.length) {
-        const c = feitos.reduce((t, a) => t + a.custo, 0);
-        html += `<details class="concl"><summary>${feitos.length} operário${feitos.length > 1 ? "s" : ""} já entregou · ${dinheiro(c)}</summary>${feitos
-          .map((a) => `<div title="${esc(a.descricao)}">✓ <span class="tag" style="background:${COR_TIPO[a.tipo] || "#ccc"}">${esc(a.tipo)}</span>${esc(a.descricao)} · ${tempo((a.fim || a.ultimo) - a.inicio)} · ${dinheiro(a.custo)}</div>`)
-          .join("")}</details>`;
+        const c = feitos.reduce((t, a) => t + (a.custo || 0), 0);
+        const nErro = feitos.filter((a) => a.status === "erro").length;
+        const nCota = feitos.filter((a) => a.status === "sem_cota").length;
+        const nOk = feitos.length - nErro - nCota;
+        const soGoogle = feitos.every((a) => a.google);
+        let resumoFeitos;
+        if (!nErro && !nCota && !soGoogle) {
+          resumoFeitos = `${feitos.length} operário${feitos.length > 1 ? "s" : ""} já entregou · ${dinheiro(c)}`;
+        } else {
+          const partes = [];
+          if (nOk) partes.push(`${nOk} concluído${nOk > 1 ? "s" : ""}`);
+          if (nErro) partes.push(`${nErro} erro${nErro > 1 ? "s" : ""}`);
+          if (nCota) partes.push(`${nCota} sem cota`);
+          if (c > 0) partes.push(dinheiro(c));
+          resumoFeitos = `${feitos.length} operário${feitos.length > 1 ? "s" : ""} (${partes.join(" · ")})`;
+        }
+        html += `<details class="concl"><summary>${resumoFeitos}</summary>${feitos.map((a) => {
+          if (a.google) {
+            const icone = a.status === "sem_cota" ? "🚫" : a.status === "erro" ? "✗" : "✓";
+            const corIco = a.status === "sem_cota" ? "color:var(--sem-cota)" : a.status === "erro" ? "color:var(--erro)" : "";
+            const dur = a.duracao_s != null ? formataDuracao(a.duracao_s) : tempo((a.fim || a.ultimo) - a.inicio);
+            const extra = a.status === "sem_cota" ? "sem cota"
+              : a.status === "erro" ? (a.statusDetalhe || "erro")
+              : a.consumo5h_pp != null ? `-${a.consumo5h_pp.toFixed(2)}pp`
+              : "Google";
+            return `<div class="item-g" data-conversa="${esc(a.id)}" title="${esc((a.descricao || a.tipo) + " · clique para ver a conversa")}"><span style="${corIco}">${icone}</span> <span class="tag tag-google" style="background:${COR_TIPO[a.tipo] || "#4285f4"}">${esc(nomeCurtoGoogle(a.tipo, a.papel))}</span>${esc(a.descricao || a.papel || "")} · ${dur} · ${esc(extra)}</div>`;
+          }
+          return `<div title="${esc(a.descricao)}">✓ <span class="tag" style="background:${COR_TIPO[a.tipo] || "#ccc"}">${esc(a.tipo)}</span>${esc(a.descricao)} · ${tempo((a.fim || a.ultimo) - a.inicio)} · ${dinheiro(a.custo)}</div>`;
+        }).join("")}</details>`;
       }
     }
     html += `</div>`;
@@ -682,7 +815,9 @@ function painel() {
   if (casa.length) {
     html += `<details class="concl" style="margin:0 12px 10px"><summary>🏠 ${casa.length} em casa (ocioso há mais de 3 h)</summary>${casa
       .sort((a, b) => b.ultimo - a.ultimo)
-      .map((g) => `<div title="${esc(g.nome)}"><button class="acao" data-acao="presente" data-id="${g.id}" title="Chamar de volta ao escritório">↩</button> ${esc(g.nome)} · ${g.liberado ? "liberado" : "desde"} ${new Date(g.desde).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${dinheiro(g.custo + g.custoEquipe)}</div>`)
+      .map((g) => g.google
+        ? `<div title="${esc(g.nome)}"><span class="tag tag-g">G</span>${esc(g.nome)} · desde ${new Date(g.desde).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</div>`
+        : `<div title="${esc(g.nome)}"><button class="acao" data-acao="presente" data-id="${g.id}" title="Chamar de volta ao escritório">↩</button> ${esc(g.nome)} · ${g.liberado ? "liberado" : "desde"} ${new Date(g.desde).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${dinheiro(g.custo + g.custoEquipe)}</div>`)
       .join("")}</details>`;
   }
   const aberto = new Set([...el.querySelectorAll("details[open] summary")].map((s) => s.textContent.replace(/[\d.,$ US]+/g, "")));
@@ -706,15 +841,283 @@ document.getElementById("ponto").addEventListener("click", (ev) => {
   if (bt) {
     ev.stopPropagation(); ev.preventDefault();
     if (bt.dataset.acao === "abrir") { abreNoClaude(bt.dataset.app); return; }
+    if (bt.dataset.acao === "conversa") { foco = bt.dataset.id; painel(); abreConversaGoogle(bt.dataset.id); return; }
     bt.disabled = true;
     fetch("/liberar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: bt.dataset.id, modo: bt.dataset.acao }) });
+    return;
+  }
+  const it = ev.target.closest(".item-g[data-conversa]");
+  if (it) {
+    foco = it.dataset.conversa;
+    painel();
+    abreConversaGoogle(it.dataset.conversa);
     return;
   }
   const p = ev.target.closest(".pessoa"); if (!p) return;
   foco = foco === p.dataset.id ? null : p.dataset.id;
   painel();
+  if (p.dataset.google === "1") abreConversaGoogle(p.dataset.id);
   const ent = ents.get(foco); const sl = ent && salas.get(ent.sala);
   if (sl) document.getElementById("palco").scrollTo({ top: Math.max(0, (sl.oy - 20) * escala), behavior: "smooth" });
+});
+
+// ---------- economia Google ----------
+function corBarraCota(frac) {
+  if (frac < 0.1) return "#ea4335";
+  if (frac < 0.25) return "#fbbc05";
+  return "#34a853";
+}
+function formataReset(iso) {
+  if (!iso) return "";
+  const ms = Date.parse(iso) - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  return "em " + tempo(ms + 59000);
+}
+function barraCotaHtml(rotulo, bucket) {
+  if (!bucket || typeof bucket.restante !== "number") return "";
+  const frac = Math.max(0, Math.min(1, bucket.restante));
+  const pct = Math.round(frac * 100);
+  const reset = formataReset(bucket.reset);
+  return `<div class="eco-barra-linha" title="${reset ? "renova " + esc(reset) : ""}">` +
+    `<span>${esc(rotulo)}</span>` +
+    `<span class="eco-barra"><i style="width:${pct}%;background:${corBarraCota(frac)}"></i></span>` +
+    `<span>${pct}%${reset ? " · " + esc(reset) : ""}</span></div>`;
+}
+function painelEconomia() {
+  const el = document.getElementById("economia");
+  const chip = document.getElementById("chip-google");
+  const g = dados.google;
+  const ch = g?.chamadas || { total: 0, ok: 0, erro: 0, semCota: 0, ativas: 0, porPapel: {} };
+  const est = g?.esteiras || { total: 0, ok: 0, emAndamento: 0, falhas: 0 };
+  const temAlgo = Boolean(g && (ch.total || est.total || g.semCota || g.cota));
+  if (chip) {
+    chip.hidden = !Boolean(g && (ch.total || est.total || g.semCota));
+    chip.classList.toggle("alerta-cota", Boolean(g?.semCota));
+    if (g?.semCota) {
+      chip.innerHTML = "🚫 <b>Google</b> sem cota";
+    } else if (g) {
+      chip.innerHTML = `<b>${ch.ativas || 0}</b> Google${ch.total ? ` · ≈ ${dinheiro(g.claudePoupadoUsd)} poupados` : ""}`;
+    }
+  }
+  if (!el) return;
+  if (!temAlgo) {
+    el.innerHTML = `<div class="legenda" style="margin:0 12px 10px">Nenhum operário Google nas últimas ${dados.janelaHoras || 12} h.</div>`;
+    return;
+  }
+  const p = ch.porPapel || {};
+  const reset5h = formataReset(g.cota?.gemini?.["5h"]?.reset);
+  const alertaCota = g.semCota
+    ? `<div class="eco-alerta">🚫 Cota Google esgotada${reset5h ? " · renova " + esc(reset5h) : ""}</div>`
+    : "";
+  const barras = [
+    barraCotaHtml("5h", g.cota?.gemini?.["5h"]),
+    barraCotaHtml("semanal", g.cota?.gemini?.weekly),
+  ].filter(Boolean).join("");
+  const subCham = [
+    `${ch.ok || 0} ✓`,
+    `${ch.erro || 0} ✗`,
+    ch.semCota ? `${ch.semCota} 🚫` : "",
+    ch.ativas ? `${ch.ativas} ▶` : "",
+  ].filter(Boolean).join(" · ");
+  const subEst = [
+    est.emAndamento ? `${est.emAndamento} rodando` : "",
+    `${est.falhas || 0} falha${est.falhas === 1 ? "" : "s"}`,
+  ].filter(Boolean).join(" · ");
+  const rodape = [
+    g.consumo5h_pp > 0 ? `5h: -${g.consumo5h_pp.toFixed(2)} pp` : "",
+    g.consumoSemanal_pp > 0 ? `sem: -${g.consumoSemanal_pp.toFixed(2)} pp` : "",
+    `papéis: ${p.criador || 0} cri · ${p.revisor || 0} rev · ${p.leitor || 0} lei`,
+  ].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("");
+  el.innerHTML = `<div class="eco-card">${alertaCota}` +
+    `<div class="eco-grade">` +
+      `<div class="eco-box"><div class="lbl">Claude poupado</div><div class="num">≈ ${dinheiro(g.claudePoupadoUsd)}</div><div class="sub">${formataTokens(g.tokens)} tok · ${formataDuracao(g.tempo_s)}</div></div>` +
+      `<div class="eco-box"><div class="lbl">Chamadas</div><div class="num">${ch.total || 0}</div><div class="sub">${subCham}</div></div>` +
+      `<div class="eco-box"><div class="lbl">Esteiras</div><div class="num">${est.ok || 0}/${est.total || 0} ok</div><div class="sub">${subEst}</div></div>` +
+      `<div class="eco-box"><div class="lbl">Google vs Claude</div><div class="num">${ch.total || 0} G · ${g.claudeOperarios || 0} C</div><div class="sub">nas últimas ${dados.janelaHoras || 12} h</div></div>` +
+    `</div>` +
+    (barras ? `<div class="eco-barras">${barras}</div>` : "") +
+    `<div class="eco-rodape">${rodape}</div>` +
+  `</div>`;
+}
+
+// ---------- conversa ao vivo (operários Google) ----------
+let conversaId = null;
+let conversaEventos = null;
+let conversaErro = "";
+let conversaAssinatura = "";
+let conversaTimer = null;
+let conversaStatusAnterior = "";
+
+function encontraOperarioGoogle(id) {
+  for (const s of dados.salas || [])
+    for (const g of s.gerentes || [])
+      for (const a of g.equipe || [])
+        if (a.id === id && a.google) return a;
+  return null;
+}
+function operarioAtivo(a) {
+  return Boolean(a && (a.status === "trabalhando" || a.status === "aguardando" || a.status === "travado"));
+}
+function formataHoraEv(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+function paraPollingConversa() {
+  if (conversaTimer) { clearInterval(conversaTimer); conversaTimer = null; }
+}
+function fechaConversaGoogle() {
+  conversaId = null;
+  conversaEventos = null;
+  conversaErro = "";
+  conversaAssinatura = "";
+  conversaStatusAnterior = "";
+  paraPollingConversa();
+  const box = document.getElementById("conversa");
+  if (box) { box.hidden = true; box.innerHTML = ""; }
+}
+function iniciaPollingConversa() {
+  if (conversaTimer) return;
+  conversaTimer = setInterval(() => {
+    if (!conversaId) { paraPollingConversa(); return; }
+    const atual = encontraOperarioGoogle(conversaId);
+    carregaConversa(conversaId, false);
+    if (atual && !operarioAtivo(atual)) paraPollingConversa();
+  }, 2500);
+}
+function abreConversaGoogle(id) {
+  if (!id) return;
+  const mudou = conversaId !== id;
+  conversaId = id;
+  if (mudou) {
+    conversaEventos = null;
+    conversaErro = "";
+    conversaAssinatura = "";
+    conversaStatusAnterior = "";
+  }
+  const op = encontraOperarioGoogle(id);
+  conversaStatusAnterior = op?.status || "";
+  renderizaConversa(true);
+  carregaConversa(id, true);
+  paraPollingConversa();
+  if (operarioAtivo(op)) iniciaPollingConversa();
+  document.getElementById("conversa")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+async function carregaConversa(id, forcarScroll) {
+  try {
+    const r = await fetch("/google/conversa?id=" + encodeURIComponent(id), { cache: "no-store" });
+    if (conversaId !== id) return;
+    if (!r.ok) {
+      conversaEventos = [];
+      const op = encontraOperarioGoogle(id);
+      conversaErro = r.status === 404
+        ? (operarioAtivo(op) ? "Aguardando início da conversa…" : "Conversa não encontrada para este operário.")
+        : "Não foi possível carregar a conversa (HTTP " + r.status + ").";
+      renderizaConversa(forcarScroll);
+      return;
+    }
+    const lista = await r.json();
+    if (conversaId !== id) return;
+    conversaErro = "";
+    conversaEventos = Array.isArray(lista) ? lista : [];
+    renderizaConversa(forcarScroll);
+  } catch {
+    if (conversaId !== id) return;
+    conversaErro = "Erro ao buscar a conversa.";
+    renderizaConversa(forcarScroll);
+  }
+}
+function atualizaConversaSeAberta() {
+  if (!conversaId) return;
+  const op = encontraOperarioGoogle(conversaId);
+  const st = op?.status || "";
+  const ativo = operarioAtivo(op);
+  renderizaConversa(false);
+  if (ativo || (conversaStatusAnterior && conversaStatusAnterior !== st)) {
+    carregaConversa(conversaId, false);
+  }
+  conversaStatusAnterior = st;
+  if (ativo) iniciaPollingConversa();
+  else paraPollingConversa();
+}
+function renderizaConversa(forcarScroll) {
+  const box = document.getElementById("conversa");
+  if (!box || !conversaId) return;
+  box.hidden = false;
+  const op = encontraOperarioGoogle(conversaId);
+  const ativo = operarioAtivo(op);
+  const tagCor = op ? (COR_TIPO[op.tipo] || "#4285f4") : "#4285f4";
+  const rotulo = op ? nomeCurtoGoogle(op.tipo, op.papel) : "Google";
+  const status = op?.status || "";
+  const sub = [
+    status ? (ROTULO[status] || status) : "",
+    op?.modelo ? NOME_MODELO(op.modelo) : "",
+    op?.acao || "",
+  ].filter(Boolean).join(" · ");
+
+  const corpoAnt = box.querySelector(".conv-corpo");
+  const noFundo = forcarScroll || !corpoAnt || (corpoAnt.scrollHeight - corpoAnt.scrollTop - corpoAnt.clientHeight < 24);
+  const promptAberto = Boolean(box.querySelector(".conv-ev.prompt[open]"));
+
+  const assinatura = JSON.stringify([conversaId, status, sub, conversaErro, conversaEventos]);
+  if (assinatura === conversaAssinatura && corpoAnt) return;
+  conversaAssinatura = assinatura;
+
+  let corpoHtml = "";
+  if (conversaErro) {
+    corpoHtml = `<div class="conv-vazio">${esc(conversaErro)}</div>`;
+  } else if (!conversaEventos) {
+    corpoHtml = `<div class="conv-vazio">Carregando conversa…</div>`;
+  } else if (!conversaEventos.length) {
+    corpoHtml = `<div class="conv-vazio">Sem eventos registrados ainda.</div>`;
+  } else {
+    const agrupados = [];
+    for (const ev of conversaEventos) {
+      const ant = agrupados[agrupados.length - 1];
+      if (ev.t === "texto" && ant && ant.t === "texto") {
+        ant._txt += String(ev.d ?? ev.texto ?? "");
+      } else if (ev.t === "texto") {
+        agrupados.push({ ...ev, _txt: String(ev.d ?? ev.texto ?? "") });
+      } else {
+        agrupados.push(ev);
+      }
+    }
+    corpoHtml = agrupados.map((ev) => {
+      const hora = formataHoraEv(ev.ts);
+      const tsHtml = hora ? `<span class="conv-ts">${esc(hora)}</span>` : "";
+      if (ev.t === "prompt") {
+        return `<details class="conv-ev prompt"${promptAberto ? " open" : ""}><summary>${tsHtml}Prompt (${esc(ev.papel || "")}${ev.modelo ? " · " + esc(NOME_MODELO(ev.modelo)) : ""})</summary><pre>${esc(ev.texto || "")}</pre></details>`;
+      }
+      if (ev.t === "ferramenta") {
+        return `<div class="conv-ev ferramenta">${tsHtml}⚙ <b>${esc(ev.nome || "ferramenta")}</b>${ev.alvo ? " " + esc(ev.alvo) : ""}</div>`;
+      }
+      if (ev.t === "texto") {
+        return `<div class="conv-ev texto">${tsHtml}${esc(ev._txt)}</div>`;
+      }
+      if (ev.t === "fim") {
+        return `<div class="conv-ev fim">${tsHtml}🏁 fim · ${esc(ev.status || "")}</div>`;
+      }
+      return `<div class="conv-ev">${tsHtml}${esc(JSON.stringify(ev))}</div>`;
+    }).join("");
+  }
+
+  box.innerHTML =
+    `<div class="conv-cab">` +
+      `<span class="bola st-${esc(status || "ocioso")}"></span>` +
+      `<span class="tag tag-google" style="background:${tagCor}">${esc(rotulo)}</span>` +
+      `<span class="conv-tit" title="${esc(op?.descricao || conversaId)}">${esc(op?.descricao || conversaId)}</span>` +
+      (ativo ? `<span class="conv-vivo">● ao vivo</span>` : "") +
+      `<button class="acao" data-acao="fechar-conversa" title="Fechar conversa">✕</button>` +
+    `</div>` +
+    (sub ? `<div class="conv-sub" title="${esc(sub)}">${esc(sub)}</div>` : "") +
+    `<div class="conv-corpo">${corpoHtml}</div>`;
+
+  const corpo = box.querySelector(".conv-corpo");
+  if (corpo && noFundo) corpo.scrollTop = corpo.scrollHeight;
+}
+document.getElementById("conversa")?.addEventListener("click", (ev) => {
+  if (ev.target.closest('button[data-acao="fechar-conversa"]')) fechaConversaGoogle();
 });
 
 // dica ao passar o mouse
@@ -732,9 +1135,36 @@ tela.addEventListener("mousemove", (ev) => {
   tela.style.cursor = achou ? "pointer" : "default";
   if (!achou) { dica.style.display = "none"; return; }
   const d = achou.dados || {};
-  const linhas = achou.tipo === "gerente"
-    ? [`GERENTE · ${d.nome}`, "🖱 clique para abrir esta sessão no Claude", `${ROTULO[d.status]} · ${NOME_MODELO(d.modelo)}`, d.acao ? `última ação: ${d.acao}` : "", `equipe: ${d.equipe.filter((a) => a.status === "trabalhando").length} trabalhando, ${d.equipe.filter((a) => a.status === "concluido").length} entregues`, `tokens: ${(d.tokens / 1e6).toFixed(1)} mi · ${dinheiro(d.custo)} (+ equipe ${dinheiro(d.custoEquipe)})`]
-    : [`OPERÁRIO · ${d.tipo}`, "🖱 clique para abrir a sessão do gerente no Claude", d.descricao, `${ROTULO[d.status]} há ${tempo(Date.now() - d.inicio)} · ${NOME_MODELO(d.modelo)}`, d.acao ? `agora: ${d.acao}` : "", `tokens: ${(d.tokens / 1e3).toFixed(0)} mil · ${dinheiro(d.custo)}`];
+  let linhas;
+  if (achou.tipo === "gerente" && d.google) {
+    const eq = d.equipe || [];
+    linhas = [
+      `GOOGLE · ${d.nome}`,
+      `${ROTULO[d.status] || d.status}`,
+      `equipe: ${eq.filter((a) => a.status === "trabalhando").length} trabalhando, ${eq.filter((a) => a.status === "concluido").length} concluídos`,
+      eq.some((a) => a.status === "erro" || a.status === "sem_cota")
+        ? `alertas: ${eq.filter((a) => a.status === "erro").length} erro, ${eq.filter((a) => a.status === "sem_cota").length} sem cota`
+        : "",
+    ];
+  } else if (achou.tipo === "gerente") {
+    linhas = [`GERENTE · ${d.nome}`, "🖱 clique para abrir esta sessão no Claude", `${ROTULO[d.status]} · ${NOME_MODELO(d.modelo)}`, d.acao ? `última ação: ${d.acao}` : "", `equipe: ${d.equipe.filter((a) => a.status === "trabalhando").length} trabalhando, ${d.equipe.filter((a) => a.status === "concluido").length} entregues`, `tokens: ${(d.tokens / 1e6).toFixed(1)} mi · ${dinheiro(d.custo)} (+ equipe ${dinheiro(d.custoEquipe)})`];
+  } else if (achou.google) {
+    const extraG = [
+      d.passos ? `passos: ${d.passos}` : "",
+      d.tokens ? `tokens: ${formataTokens(d.tokens)}` : "",
+      d.consumo5h_pp != null ? `cota 5h: -${d.consumo5h_pp.toFixed(2)} pp` : "",
+    ].filter(Boolean).join(" · ");
+    linhas = [
+      `OPERÁRIO GOOGLE · ${d.tipo}`,
+      "🖱 clique para ver a conversa ao vivo",
+      d.descricao,
+      `${ROTULO[d.status] || d.status} há ${tempo(Date.now() - d.inicio)}${d.modelo ? " · " + NOME_MODELO(d.modelo) : ""}`,
+      d.acao ? `agora: ${d.acao}` : "",
+      extraG,
+    ];
+  } else {
+    linhas = [`OPERÁRIO · ${d.tipo}`, "🖱 clique para abrir a sessão do gerente no Claude", d.descricao, `${ROTULO[d.status]} há ${tempo(Date.now() - d.inicio)} · ${NOME_MODELO(d.modelo)}`, d.acao ? `agora: ${d.acao}` : "", `tokens: ${(d.tokens / 1e3).toFixed(0)} mil · ${dinheiro(d.custo)}`];
+  }
   dica.textContent = linhas.filter(Boolean).join("\n");
   dica.style.display = "block";
   dica.style.left = Math.min(window.innerWidth - 350, ev.clientX + 14) + "px";
@@ -752,8 +1182,10 @@ function appDe(ent) {
 tela.addEventListener("click", () => {
   if (!mouse) { foco = null; painel(); return; }
   foco = mouse.ent.id; painel();
-  abreNoClaude(appDe(mouse.ent));
-  document.querySelector(`.pessoa[data-id="${foco}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (mouse.ent.google && mouse.ent.tipo === "operario") abreConversaGoogle(mouse.ent.id);
+  else if (!mouse.ent.dados?.google) abreNoClaude(appDe(mouse.ent));
+  const escId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(foco) : String(foco).replace(/"/g, '\\"');
+  document.querySelector(`.pessoa[data-id="${escId}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 });
 
 // ---------- avisos e som ----------
@@ -812,7 +1244,7 @@ function conecta() {
   fonte.onerror = () => { fonte.close(); setTimeout(conecta, 2000); };
 }
 conecta();
-setInterval(() => dados.salas.length && painel(), 30000);
+setInterval(() => { if (dados.salas.length) painel(); if (dados.google) painelEconomia(); }, 30000);
 
 
 // ---------- nome do usuário ----------
