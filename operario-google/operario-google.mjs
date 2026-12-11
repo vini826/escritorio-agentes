@@ -294,7 +294,8 @@ export async function executar(o) {
       const novos = permitidos.filter((p) => fs.existsSync(path.join(raiz, p)) && !git(raiz, "ls-files", "--error-unmatch", "--", p).ok);
       if (novos.length) git(raiz, "add", "--intent-to-add", "--", ...novos);
       diffRevisao = git(raiz, "diff", baseCommit, "--", ...permitidos).out;
-      if (diffRevisao.length > 60000) diffRevisao = diffRevisao.slice(0, 60000) + "\n… (diff cortado; leia os arquivos)";
+      // A linha de comando do Windows aceita ~32k caracteres: o diff vai cortado e o revisor lê o resto nos arquivos.
+      if (diffRevisao.length > 12000) diffRevisao = diffRevisao.slice(0, 12000) + "\n… (diff cortado por tamanho; leia os arquivos permitidos inteiros para revisar o resto)";
     }
 
     const prompt = papel === "criador" ? promptCriador({ tarefa: o.tarefa, permitidos, pronto: o.pronto, verificar: o.verificar, contexto: o.contexto })
@@ -383,7 +384,8 @@ export async function executar(o) {
     return { codigo, status, texto: out.join("\n"), resp, verif, arquivos: dentro, tokens: j?.usage?.total_tokens || 0, duracao, consumo5h: consumo("5h") };
   } catch (e) {
     registrar({ ...base, evento: "erro", erro: corta(String(e?.stack || e), 400) });
-    return { codigo: 3, status: "falha", texto: `ERRO no wrapper: ${e?.message || e}` };
+    // 11 = erro do próprio wrapper (não do modelo): quem chama não deve subir de modelo por isso.
+    return { codigo: 11, status: "erro_interno", texto: `ERRO no wrapper: ${e?.message || e}` };
   } finally {
     fs.rmSync(vaga, { force: true });
   }

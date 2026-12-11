@@ -56,6 +56,7 @@ async function main() {
     tokens += c.tokens || 0; cota += c.consumo5h || 0; tempo += c.duracao || 0;
     if (c.codigo === 4) { terminar("cota", `ESTEIRA[${idEsteira}] "${titulo}": PAROU — ${c.texto}`); return 4; }
     if (c.codigo === 7) { tentativas--; continue; }
+    if (c.codigo === 11) { terminar("erro_interno", `ESTEIRA[${idEsteira}] "${titulo}": PAROU — erro no wrapper (não é culpa do modelo): ${c.texto}`); return 11; }
     let reprovacao = "";
     if (c.codigo === 0) {
       const revisorModelo = modeloRevisor(modelo);
@@ -63,6 +64,7 @@ async function main() {
         "verificacao-ok": c.verif ? (c.verif.ok ? "sim" : "nao") : undefined, modelo: revisorModelo, esteira: idEsteira, timeout: o.timeout });
       tokens += r.tokens || 0; cota += r.consumo5h || 0; tempo += r.duracao || 0;
       if (r.codigo === 4) { terminar("cota", `ESTEIRA[${idEsteira}] "${titulo}": PAROU na revisão — ${r.texto}`); return 4; }
+      if (r.codigo === 11) { terminar("erro_interno", `ESTEIRA[${idEsteira}] "${titulo}": PAROU na revisão — erro no wrapper (não é culpa do modelo): ${r.texto}. Mudanças deixadas sem commit.`); return 11; }
       historico.push({ modelo, criador: c.status, revisor: revisorModelo, revisao: r.status });
       if (r.codigo === 0) {
         let commit = null;
