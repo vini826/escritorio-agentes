@@ -5,20 +5,28 @@
 // Uso:
 //   node esteira.mjs --titulo "Botão azul" --tarefa "..." --pasta C:\repo --permitidos "a.css,b.js"
 //        [--pronto "critério"] [--verificar "npm test"] [--nivel bracal|medio|dificil] [--sem-commit]
+//        [--inicio <modelo>]   começa neste degrau (o orquestrador escolhe modelo e esforço; vence --nivel)
+//        [--teto <modelo>]     não passa deste degrau (padrão: gemini-4-hydrogen-xhigh)
+//        [--claude]            libera os degraus Claude (Sonnet → Opus). Só quando o Gemini já não deu conta.
 //
-// Saída: uma linha de resultado + resumo da revisão. Código: 0 commitado | 4 cota | 10 ninguém conseguiu | 2 argumentos
+// Escada: neon-low → neon-medium → neon-high → hydrogen-high → hydrogen-xhigh | sonnet-medium → sonnet-high → opus-medium → opus-high
+// Gemini: 2 falhas por degrau. Claude: 1 falha por degrau. Revisor: sempre Gemini (Hydrogen), nunca Claude.
+//
+// Saída: uma linha de resultado + resumo da revisão.
+// Código: 0 commitado | 4 cota | 10 ninguém conseguiu até o teto | 11 erro do wrapper | 2 argumentos
 
 import path from "node:path";
-import { args, executar, git, registrar, corta, ESCADA, bloqueioAtivo } from "./operario-google.mjs";
+import { args, executar, git, registrar, corta, ESCADA, ESCADA_GEMINI, ESCADA_CLAUDE, bloqueioAtivo } from "./operario-google.mjs";
 
-const INICIO = { bracal: 0, medio: 1, dificil: 2 };
-const FALHAS_POR_DEGRAU = 2;
+const INICIO = { bracal: "gemini-4-neon-low", medio: "gemini-4-neon-high", dificil: "gemini-4-hydrogen-high" };
+const TETO_PADRAO = ESCADA_GEMINI.at(-1);
+const falhasPermitidas = (modelo) => (ESCADA_CLAUDE.includes(modelo) ? 1 : 2);
 
-// revisor: sempre um modelo diferente do criador e pelo menos do mesmo degrau
+// revisor: sempre Gemini (barato) e diferente do criador; Hydrogen xhigh para trabalho de degrau alto
 function modeloRevisor(criador) {
   const i = ESCADA.indexOf(criador);
-  if (i < 2) return "gemini-4-hydrogen-high";
-  return ESCADA[Math.min(i + 1, ESCADA.length - 1)] === criador ? ESCADA[i - 1] : ESCADA[Math.min(i + 1, ESCADA.length - 1)];
+  if (i < ESCADA.indexOf("gemini-4-hydrogen-high")) return "gemini-4-hydrogen-high";
+  return criador === "gemini-4-hydrogen-xhigh" ? "gemini-4-hydrogen-high" : "gemini-4-hydrogen-xhigh";
 }
 
 async function main() {
@@ -37,7 +45,12 @@ async function main() {
 
   const idEsteira = `e-${Date.now().toString(36)}`;
   const titulo = o.titulo || corta(String(o.tarefa), 60);
-  let degrau = INICIO[o.nivel] ?? 0;
+  const inicioModelo = o.inicio || INICIO[o.nivel] || INICIO.bracal;
+  const tetoModelo = o.teto || (o.claude ? ESCADA.at(-1) : TETO_PADRAO);
+  let degrau = ESCADA.indexOf(inicioModelo);
+  const tetoIdx = ESCADA.indexOf(tetoModelo);
+  if (degrau < 0 || tetoIdx < 0 || tetoIdx < degrau) { console.log(`ERRO: --inicio/--teto inválidos. Degraus: ${ESCADA.join(", ")}`); return 2; }
+  if (ESCADA_CLAUDE.includes(tetoModelo) && !o.claude) { console.log("ERRO: teto em modelo Claude exige --claude (decisão explícita do orquestrador)."); return 2; }
   let falhasNoDegrau = 0, contexto = "", tentativas = 0;
   const historico = [];
   let tokens = 0, cota = 0, tempo = 0;
@@ -48,7 +61,7 @@ async function main() {
     console.log(linha);
   };
 
-  while (degrau < ESCADA.length) {
+  while (degrau <= tetoIdx) {
     if (bloqueioAtivo()) { terminar("cota", `ESTEIRA[${idEsteira}] "${titulo}": PAROU — cota do Google bloqueada. Nada foi commitado.`); return 4; }
     const modelo = ESCADA[degrau];
     tentativas++;
@@ -86,10 +99,10 @@ async function main() {
     }
     contexto = reprovacao;
     falhasNoDegrau++;
-    if (falhasNoDegrau >= FALHAS_POR_DEGRAU) { degrau++; falhasNoDegrau = 0; }
+    if (falhasNoDegrau >= falhasPermitidas(modelo)) { degrau++; falhasNoDegrau = 0; }
   }
 
-  terminar("ninguem_conseguiu", `ESTEIRA[${idEsteira}] "${titulo}": ❌ NINGUÉM CONSEGUIU (do ${ESCADA[INICIO[o.nivel] ?? 0]} ao ${ESCADA.at(-1)}). Mudanças deixadas sem commit para análise.\nÚLTIMO RETORNO:\n${corta(contexto, 1200)}`);
+  terminar("ninguem_conseguiu", `ESTEIRA[${idEsteira}] "${titulo}": ❌ NINGUÉM CONSEGUIU (do ${inicioModelo} ao ${tetoModelo}). Mudanças deixadas sem commit para análise.${ESCADA_CLAUDE.includes(tetoModelo) ? "" : " Se valer a pena, o orquestrador pode rodar de novo com --claude (Sonnet → Opus)."}\nÚLTIMO RETORNO:\n${corta(contexto, 1200)}`);
   return 10;
 }
 

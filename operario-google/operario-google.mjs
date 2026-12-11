@@ -28,14 +28,21 @@ import crypto from "node:crypto";
 import readline from "node:readline";
 
 // ---------- configuração ----------
-export const ESCADA = [
+// Degraus Gemini (cota barata) e, só quando o orquestrador libera com --claude, os degraus Claude (cota cara).
+export const ESCADA_GEMINI = [
   "gemini-4-neon-low",
+  "gemini-4-neon-medium",
   "gemini-4-neon-high",
   "gemini-4-hydrogen-high",
   "gemini-4-hydrogen-xhigh",
+];
+export const ESCADA_CLAUDE = [
+  "claude-sonnet-5-5-medium",
   "claude-sonnet-5-5-high",
+  "claude-opus-5-5-medium",
   "claude-opus-5-5-high",
 ];
+export const ESCADA = [...ESCADA_GEMINI, ...ESCADA_CLAUDE];
 const MODELO_PADRAO = {
   leitor: process.env.OPERARIO_GOOGLE_MODELO_LEITOR || "gemini-4-neon-medium",
   criador: process.env.OPERARIO_GOOGLE_MODELO_CRIADOR || ESCADA[0],

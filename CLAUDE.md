@@ -12,18 +12,27 @@ Ferramentas (caminhos absolutos):
 | Fazer uma tarefa até o commit | `node C:\Users\Vinicius\Documents\escritorio-agentes\operario-google\esteira.mjs --titulo "..." --pasta <repo> --permitidos "a,b" --tarefa "..." --pronto "..." --verificar "cmd" --nivel bracal\|medio\|dificil` |
 | Ver a cota do Google | `node ...\operario-google.mjs --cota` |
 
-A esteira faz sozinha: criador → verificação → revisor → refaz com o retorno → depois de 2 falhas sobe de modelo → commit.
+A esteira faz sozinha: criador → verificação → revisor → refaz com o retorno → depois de 2 falhas sobe de modelo → commit. Erro do próprio wrapper (código 11) para tudo, sem subir de modelo.
 
-### Níveis
+### Modelo e esforço: o gerente escolhe por tarefa
+Escolha o degrau inicial pelo tamanho real da tarefa (`--inicio <modelo>` vence `--nivel`):
 
-| Nível | Exemplos | Começa em |
-|---|---|---|
-| `bracal` | CSS, textos, renomear, componente seguindo padrão, boilerplate, teste simples | Gemini 4 Neon low |
-| `medio` | feature pequena bem especificada, refatoração local, bug com causa conhecida | Gemini 4 Neon high |
-| `dificil` | arquitetura, bug sem causa, mudança em vários módulos | Gemini 4 Hydrogen high |
+| Tarefa | Começa em |
+|---|---|
+| texto, CSS, renomear, boilerplate, teste simples | `gemini-4-neon-low` (`--nivel bracal`) |
+| componente seguindo padrão, ajuste pequeno com escopo claro | `gemini-4-neon-medium` |
+| feature pequena bem especificada, refatoração local, bug com causa conhecida | `gemini-4-neon-high` (`--nivel medio`) |
+| vários arquivos, bug sem causa clara, arquitetura | `gemini-4-hydrogen-high` (`--nivel dificil`) |
+| o mais difícil que o Gemini pega | `gemini-4-hydrogen-xhigh` |
 
-Escada: Neon low → Neon high → Hydrogen high → Hydrogen xhigh → Claude Sonnet 5.5 (dentro do agy) → Claude Opus 5.5 (dentro do agy). **Carbon é proibido.**
-Se a esteira terminar com "NINGUÉM CONSEGUIU", aí sim o gerente avisa o usuário.
+Escada Gemini: neon-low → neon-medium → neon-high → hydrogen-high → hydrogen-xhigh (2 falhas por degrau). **A esteira para no Hydrogen xhigh.**
+Tarefa grande (centenas de linhas) se divide em tarefas menores antes de despachar.
+
+**Claude dentro do agy (cota cara: Opus gasta ~25 pontos da janela de 5h por chamada) só quando o Gemini não deu conta.**
+Depois de um "NINGUÉM CONSEGUIU" do Gemini por falha real do modelo (não por erro do wrapper), o gerente decide se vale e roda de novo com `--claude`:
+Sonnet medium → Sonnet high → Opus medium → Opus high, 1 tentativa por degrau. Para pular direto, `--inicio claude-sonnet-5-5-medium --claude`.
+O revisor é sempre Gemini (Hydrogen), nunca Claude. **Carbon é proibido.**
+Se nem o Opus resolver, aí o gerente avisa o usuário.
 
 ### Toda tarefa despachada precisa de
 - escopo fechado: a lista exata de arquivos (`--permitidos`); para investigar antes, use o papel `leitor`;
