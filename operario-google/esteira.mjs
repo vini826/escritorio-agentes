@@ -1,0 +1,94 @@
+#!/usr/bin/env node
+// Esteira do operário Google: leva UMA tarefa do começo ao commit, sem o orquestrador ler código.
+//   criador → verificação → revisor → (reprovado? refaz com o retorno) → 2 falhas no mesmo modelo sobe na ESCADA → commit
+//
+// Uso:
+//   node esteira.mjs --titulo "Botão azul" --tarefa "..." --pasta C:\repo --permitidos "a.css,b.js"
+//        [--pronto "critério"] [--verificar "npm test"] [--nivel bracal|medio|dificil] [--sem-commit]
+//
+// Saída: uma linha de resultado + resumo da revisão. Código: 0 commitado | 4 cota | 10 ninguém conseguiu | 2 argumentos
+
+import path from "node:path";
+import { args, executar, git, registrar, corta, ESCADA, bloqueioAtivo } from "./operario-google.mjs";
+
+const INICIO = { bracal: 0, medio: 1, dificil: 2 };
+const FALHAS_POR_DEGRAU = 2;
+
+// revisor: sempre um modelo diferente do criador e pelo menos do mesmo degrau
+function modeloRevisor(criador) {
+  const i = ESCADA.indexOf(criador);
+  if (i < 2) return "gemini-4-hydrogen-high";
+  return ESCADA[Math.min(i + 1, ESCADA.length - 1)] === criador ? ESCADA[i - 1] : ESCADA[Math.min(i + 1, ESCADA.length - 1)];
+}
+
+async function main() {
+  const o = args(process.argv.slice(2));
+  if (!o.tarefa || !o.pasta || !o.permitidos) {
+    console.log("Uso: --titulo \"...\" --tarefa \"...\" --pasta <repo> --permitidos \"a,b\" [--pronto ...] [--verificar \"cmd\"] [--nivel bracal|medio|dificil]");
+    return 2;
+  }
+  const pasta = path.resolve(o.pasta);
+  const raiz = git(pasta, "rev-parse", "--show-toplevel").out.trim();
+  if (!raiz) { console.log("ERRO: não é repositório git."); return 2; }
+  const baseCommit = git(raiz, "rev-parse", "HEAD").out.trim();
+  const permitidos = String(o.permitidos).split(",").map((s) => s.trim()).filter(Boolean);
+  const sujos = git(raiz, "status", "--porcelain", "--", ...permitidos).out.trim();
+  if (sujos) { console.log(`ERRO: arquivos permitidos já têm mudanças não commitadas:\n${sujos}\nCommite ou descarte antes.`); return 2; }
+
+  const idEsteira = `e-${Date.now().toString(36)}`;
+  const titulo = o.titulo || corta(String(o.tarefa), 60);
+  let degrau = INICIO[o.nivel] ?? 0;
+  let falhasNoDegrau = 0, contexto = "", tentativas = 0;
+  const historico = [];
+  let tokens = 0, cota = 0, tempo = 0;
+  registrar({ evento: "esteira_inicio", esteira: idEsteira, titulo, repo: path.basename(raiz), pasta: raiz, nivel: o.nivel || "bracal", permitidos });
+
+  const terminar = (status, linha, extra = {}) => {
+    registrar({ evento: "esteira_fim", esteira: idEsteira, titulo, status, tentativas, historico, tokens, consumo_5h_pp: Math.round(cota * 100) / 100, duracao_s: Math.round(tempo), ...extra });
+    console.log(linha);
+  };
+
+  while (degrau < ESCADA.length) {
+    if (bloqueioAtivo()) { terminar("cota", `ESTEIRA[${idEsteira}] "${titulo}": PAROU — cota do Google bloqueada. Nada foi commitado.`); return 4; }
+    const modelo = ESCADA[degrau];
+    tentativas++;
+    const c = await executar({ papel: "criador", tarefa: o.tarefa, pasta: raiz, permitidos: o.permitidos, pronto: o.pronto, verificar: o.verificar, contexto, modelo, esteira: idEsteira, timeout: o.timeout });
+    tokens += c.tokens || 0; cota += c.consumo5h || 0; tempo += c.duracao || 0;
+    if (c.codigo === 4) { terminar("cota", `ESTEIRA[${idEsteira}] "${titulo}": PAROU — ${c.texto}`); return 4; }
+    if (c.codigo === 7) { tentativas--; continue; }
+    let reprovacao = "";
+    if (c.codigo === 0) {
+      const revisorModelo = modeloRevisor(modelo);
+      const r = await executar({ papel: "revisor", tarefa: o.tarefa, pasta: raiz, permitidos: o.permitidos, pronto: o.pronto, base: baseCommit,
+        "verificacao-ok": c.verif ? (c.verif.ok ? "sim" : "nao") : undefined, modelo: revisorModelo, esteira: idEsteira, timeout: o.timeout });
+      tokens += r.tokens || 0; cota += r.consumo5h || 0; tempo += r.duracao || 0;
+      if (r.codigo === 4) { terminar("cota", `ESTEIRA[${idEsteira}] "${titulo}": PAROU na revisão — ${r.texto}`); return 4; }
+      historico.push({ modelo, criador: c.status, revisor: revisorModelo, revisao: r.status });
+      if (r.codigo === 0) {
+        let commit = null;
+        if (!o["sem-commit"]) {
+          const autor = git(raiz, "log", "-1", "--format=%an|%ae").out.trim().split("|");
+          const arquivos = git(raiz, "status", "--porcelain", "-uall", "--", ...permitidos).out.split("\n").filter(Boolean).map((l) => l.slice(3));
+          git(raiz, "add", "--", ...arquivos);
+          const msg = `${titulo}\n\nFeito pelo operário Google (${modelo}), revisado por ${revisorModelo}.\nEsteira ${idEsteira}, ${tentativas} tentativa(s).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
+          const cm = git(raiz, "-c", `user.name=${autor[0] || "operario"}`, "-c", `user.email=${autor[1] || "operario@local"}`, "commit", "-q", "-m", msg);
+          commit = cm.ok ? git(raiz, "rev-parse", "--short", "HEAD").out.trim() : null;
+        }
+        terminar("ok", `ESTEIRA[${idEsteira}] "${titulo}": ✅ APROVADO e ${commit ? `commitado ${commit}` : "NÃO commitado"} — feito por ${modelo}, revisado por ${revisorModelo}, ${tentativas} tentativa(s), ${Math.round(tempo)}s, ${tokens} tokens, cota5h -${cota.toFixed(2)}pp\nREVISÃO: ${corta(r.resp?.resumo, 400)}`, { commit, modelo, revisor: revisorModelo });
+        return 0;
+      }
+      reprovacao = r.resp?.problemas?.length ? r.resp.problemas.map((p) => `- ${p}`).join("\n") : corta(r.texto, 1500);
+    } else {
+      historico.push({ modelo, criador: c.status });
+      reprovacao = corta(c.texto, 1500);
+    }
+    contexto = reprovacao;
+    falhasNoDegrau++;
+    if (falhasNoDegrau >= FALHAS_POR_DEGRAU) { degrau++; falhasNoDegrau = 0; }
+  }
+
+  terminar("ninguem_conseguiu", `ESTEIRA[${idEsteira}] "${titulo}": ❌ NINGUÉM CONSEGUIU (do ${ESCADA[INICIO[o.nivel] ?? 0]} ao ${ESCADA.at(-1)}). Mudanças deixadas sem commit para análise.\nÚLTIMO RETORNO:\n${corta(contexto, 1200)}`);
+  return 10;
+}
+
+main().then((c) => process.exit(c ?? 0));
