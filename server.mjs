@@ -7,6 +7,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
+import { varreGoogle, estadoGoogle, leConversaGoogle } from "./google.mjs";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 let VERSAO = "dev";
@@ -340,7 +341,7 @@ async function leNovas(caminho, aoLer) {
 async function varre() {
   const limite = Date.now() - JANELA_H * 60 * MIN;
   let projetos = [];
-  try { projetos = await fsp.readdir(PASTA, { withFileTypes: true }); } catch { return; }
+  try { projetos = await fsp.readdir(PASTA, { withFileTypes: true }); } catch { projetos = []; }
   for (const p of projetos) {
     if (!p.isDirectory()) continue;
     const dir = path.join(PASTA, p.name);
@@ -359,6 +360,7 @@ async function varre() {
     }
   }
   await leSessoesApp();
+  await varreGoogle();
   primeiraLeitura = false;
 }
 
@@ -542,6 +544,61 @@ function estado() {
       custo: s.tok.custo, custoEquipe, equipe,
     });
   }
+  // operários Google (integrados na sala do repositório; se não houver gerente presente, entra um gerente virtual)
+  const limite = agora - JANELA_H * 60 * MIN;
+  let claudeOperarios = 0;
+  for (const a of agentes.values()) {
+    if (!a.ultimo || a.ultimo >= limite) claudeOperarios++;
+  }
+  const gEstado = estadoGoogle({ agora, limite, travadoMs: TRAVADO_MS, sumiuMs: 45 * MIN, claudeOperarios });
+  const googlePorSala = new Map();
+  for (const op of gEstado.operarios) {
+    const r = op.pasta
+      ? sala(op.pasta)
+      : op.repo
+        ? { chave: "repo:" + op.repo.toLowerCase(), nome: op.repo, caminho: "" }
+        : { chave: "?", nome: "Sem pasta", caminho: "" };
+    if (!googlePorSala.has(r.chave)) googlePorSala.set(r.chave, { sala: r, ops: [] });
+    googlePorSala.get(r.chave).ops.push(op.item);
+  }
+  for (const [chave, { sala: r, ops }] of googlePorSala) {
+    const menorInicio = Math.min(...ops.map((a) => a.inicio || a.ultimo || agora));
+    const maiorUltimo = Math.max(...ops.map((a) => a.ultimo || a.inicio || 0));
+    if (!salas.has(chave)) salas.set(chave, { ...r, inicio: menorInicio, gerentes: [] });
+    const sl = salas.get(chave);
+    sl.inicio = Math.min(sl.inicio || menorInicio, menorInicio || sl.inicio);
+    const presentes = sl.gerentes.filter((g) => g.status !== "casa");
+    if (presentes.length) {
+      const alvo = presentes.reduce((best, g) => (g.ultimo > best.ultimo ? g : best), presentes[0]);
+      alvo.equipe.push(...ops);
+      if (alvo.status === "ocioso" && ops.some((a) => a.status === "trabalhando" || a.status === "travado" || a.status === "aguardando")) {
+        alvo.status = "supervisionando";
+        alvo.desde = alvo.ultimo;
+      }
+    } else {
+      const ativos = ops.filter((a) => a.status === "trabalhando" || a.status === "travado" || a.status === "aguardando");
+      const status = ativos.length ? "supervisionando" : (agora - maiorUltimo > CASA_MS ? "casa" : "ocioso");
+      sl.gerentes.push({
+        id: "google:" + chave,
+        nome: "Operários Google",
+        modelo: "",
+        status,
+        liberado: false,
+        app: null,
+        google: true,
+        acao: ativos.length ? `${ativos.length} operário${ativos.length > 1 ? "s" : ""} Google` : "",
+        desde: maiorUltimo,
+        ate: 0,
+        inicio: menorInicio,
+        ultimo: maiorUltimo,
+        tokens: 0,
+        saida: 0,
+        custo: 0,
+        custoEquipe: 0,
+        equipe: ops,
+      });
+    }
+  }
   // avisos de mudança de status (travado / esperando)
   for (const sl of salas.values())
     for (const g of sl.gerentes) {
@@ -554,15 +611,19 @@ function estado() {
       for (const a of g.equipe) {
         const k = "a:" + a.id;
         const ant = estadoAnterior.get(k);
-        if (ant && ant !== a.status && a.status === "travado" && !primeiraLeitura)
-          aviso("travado", a.id, `${a.tipo} (${corta(a.descricao, 30)}) parou de dar sinal`);
+        if (ant && ant !== a.status && !primeiraLeitura) {
+          if (a.status === "travado") aviso("travado", a.id, `${a.tipo} (${corta(a.descricao, 30)}) parou de dar sinal`);
+          else if (a.google && a.status === "concluido") aviso("concluido", a.id, `${a.tipo} terminou: ${corta(a.descricao, 40)}`);
+          else if (a.google && a.status === "sem_cota") aviso("travado", a.id, `Cota do Google esgotada (${a.tipo})`);
+          else if (a.google && a.status === "erro") aviso("travado", a.id, `${a.tipo} falhou: ${corta(a.descricao, 40)}`);
+        }
         estadoAnterior.set(k, a.status);
       }
     }
   const lista = [...salas.values()]
     .map((sl) => ({ ...sl, ultimo: Math.max(...sl.gerentes.map((g) => g.ultimo)) }))
     .sort((a, b) => a.inicio - b.inicio);
-  return { agora, versao: VERSAO, usuario: config.nome, janelaHoras: JANELA_H, salas: lista, avisos: avisos.splice(0) };
+  return { agora, versao: VERSAO, usuario: config.nome, janelaHoras: JANELA_H, salas: lista, google: gEstado.resumo, avisos: avisos.splice(0) };
 }
 
 const ultimoAviso = new Map();
@@ -676,6 +737,16 @@ const servidor = http.createServer(async (req, res) => {
     clientes.add(res);
     res.write(`data: ${JSON.stringify(estado())}\n\n`);
     req.on("close", () => clientes.delete(res));
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/google/conversa") {
+    const id = url.searchParams.get("id") || "";
+    const r = await leConversaGoogle(id);
+    if (!r.ok) {
+      res.writeHead(r.status, { "content-type": "application/json; charset=utf-8" }).end(JSON.stringify({ erro: r.erro }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }).end(JSON.stringify(r.eventos));
     return;
   }
   if (url.pathname === "/estado") {
